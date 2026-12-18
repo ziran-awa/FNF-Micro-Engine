@@ -1,0 +1,288 @@
+﻿分类,API,签名（参数）,返回,来源,原版对照,源码行
+脚本 / Script 调度,getCustomLuaApis,,Array<String>,PsychLuaApi.hx,兼容层独有,828
+脚本 / Script 调度,getRunningScripts,,Dynamic,PsychLuaApi.hx,原版同名,859
+脚本 / Script 调度,isRunning,scriptFile:String,Bool,PsychLuaApi.hx,原版同名,869
+脚本 / Script 调度,callOnLuas,"funcName:String, ?args:Array<Dynamic> = null, ?ignoreStops:Bool = false, ?ignoreSelf:Bool = true, ?excludeScripts:Array<String> = null, ?excludeValues:Array<Dynamic> = null",Dynamic,PsychLuaApi.hx,原版同名,903
+脚本 / Script 调度,callOnScripts,"funcName:String, ?args:Array<Dynamic> = null, ?ignoreStops:Bool = false, ?ignoreSelf:Bool = true, ?excludeScripts:Array<String> = null, ?excludeValues:Array<Dynamic> = null",Dynamic,PsychLuaApi.hx,原版同名,908
+脚本 / Script 调度,callOnHScript,"funcName:String, ?args:Array<Dynamic> = null, ?ignoreStops:Bool = false, ?ignoreSelf:Bool = true, ?excludeScripts:Array<String> = null, ?excludeValues:Array<Dynamic> = null",Dynamic,PsychLuaApi.hx,原版同名,913
+脚本 / Script 调度,callScript,"luaFile:String, funcName:String, ?args:Array<Dynamic> = null",Dynamic,PsychLuaApi.hx,原版同名,920
+脚本 / Script 调度,setOnLuas,"varName:String, arg:Dynamic, ?ignoreSelf:Bool = false, ?exclusions:Array<String> = null",Void,PsychLuaApi.hx,原版同名,942
+脚本 / Script 调度,setOnScripts,"varName:String, arg:Dynamic, ?ignoreSelf:Bool = false, ?exclusions:Array<String> = null",Void,PsychLuaApi.hx,原版同名,947
+脚本 / Script 调度,setOnHScript,"varName:String, arg:Dynamic, ?ignoreSelf:Bool = false, ?exclusions:Array<String> = null",Void,PsychLuaApi.hx,原版同名,952
+声音 / Sound & Music,getSoundVolume,?tag:Null<String> = '',Float,PsychLuaApi.hx,原版同名,960
+声音 / Sound & Music,setSoundVolume,"tag:Null<String>, value:Float",Void,PsychLuaApi.hx,原版同名,967
+声音 / Sound & Music,getSoundTime,?tag:Null<String> = '',Float,PsychLuaApi.hx,原版同名,978
+声音 / Sound & Music,setSoundTime,"tag:Null<String>, value:Float",Void,PsychLuaApi.hx,原版同名,985
+声音 / Sound & Music,getSoundPitch,?tag:Null<String> = '',Float,PsychLuaApi.hx,原版同名,996
+声音 / Sound & Music,setSoundPitch,"tag:Null<String>, value:Float, ?doPause:Bool = false",Void,PsychLuaApi.hx,原版同名,1010
+声音 / Sound & Music,soundFadeCancel,?tag:Null<String> = '',Void,PsychLuaApi.hx,原版同名,1023
+文本 / Text,getTextSize,tag:String,Float,PsychLuaApi.hx,原版同名,1037
+文本 / Text,getTextFont,tag:String,Dynamic,PsychLuaApi.hx,原版同名,1046
+文本 / Text,getTextWidth,tag:String,Float,PsychLuaApi.hx,原版同名,1051
+文本 / Text,setTextAutoSize,"tag:String, value:Bool",Void,PsychLuaApi.hx,原版同名,1056
+输入 / Input,mouseClicked,?button:Null<String> = 'left',Bool,PsychLuaApi.hx,原版同名,1079
+输入 / Input,mousePressed,?button:Null<String> = 'left',Bool,PsychLuaApi.hx,原版同名,1080
+输入 / Input,mouseReleased,?button:Null<String> = 'left',Bool,PsychLuaApi.hx,原版同名,1081
+输入 / Input,keyboardReleased,name:String,Bool,PsychLuaApi.hx,原版同名,1082
+相机 / Camera,addCameraScroll,"?x:Float = 0, ?y:Float = 0",Void,PsychLuaApi.hx,原版同名,1104
+Tween / 缓动,noteTweenDirection,"tag:String, note:Int, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,1108
+坐标 / 几何,objectsOverlap,"obj1:String, obj2:String",Bool,PsychLuaApi.hx,原版同名,1121
+存档 / Save,initSaveData,"name:String, ?folder:Null<String> = 'psychenginemods'",Void,PsychLuaApi.hx,原版同名,1138
+存档 / Save,flushSaveData,name:String,Void,PsychLuaApi.hx,原版同名,1152
+存档 / Save,getDataFromSave,"name:String, field:String, ?defaultValue:Dynamic = null",Dynamic,PsychLuaApi.hx,原版同名,1162
+存档 / Save,setDataFromSave,"name:String, field:String, value:Dynamic",Void,PsychLuaApi.hx,原版同名,1168
+存档 / Save,eraseSaveData,name:String,Void,PsychLuaApi.hx,原版同名,1174
+动画 / Animation,addAnimationByIndicesLoop,"obj:String, name:String, prefix:String, indices:String, framerate:Int = 24",Void,PsychLuaApi.hx,原版同名,1188
+动画 / Animation,luaSpritePlayAnimation,"tag:String, name:String, forced:Bool = false",Void,PsychLuaApi.hx,原版同名,1199
+精灵 / Sprite 创建与操作,getPropertyLuaSprite,"tag:String, variable:String",Dynamic,PsychLuaApi.hx,原版同名,1209
+精灵 / Sprite 创建与操作,setPropertyLuaSprite,"tag:String, variable:String, value:Dynamic",Void,PsychLuaApi.hx,原版同名,1213
+精灵 / Sprite 创建与操作,setLuaSpriteCamera,"tag:String, camera:String = ''",Void,PsychLuaApi.hx,原版同名,1217
+声音 / Sound & Music,musicFadeIn,"duration:Float, fromValue:Float = 0, toValue:Float = 1",Void,PsychLuaApi.hx,原版同名,1227
+声音 / Sound & Music,musicFadeOut,"duration:Float, toValue:Float = 0",Void,PsychLuaApi.hx,原版同名,1234
+字符串 / String & 颜色,stringEndsWith,"str:String, end:String",Bool,PsychLuaApi.hx,原版同名,1243
+字符串 / String & 颜色,stringSplit,"str:String, split:String",Dynamic,PsychLuaApi.hx,原版同名,1247
+字符串 / String & 颜色,stringTrim,str:String,String,PsychLuaApi.hx,原版同名,1252
+声音 / Sound & Music,soundFadeIn,"tag:Null<String>, duration:Float, fromValue:Float = 0, toValue:Float = 1",Void,PsychLuaApi.hx,原版同名,1258
+声音 / Sound & Music,soundFadeOut,"tag:Null<String>, duration:Float, toValue:Float = 0",Void,PsychLuaApi.hx,原版同名,1264
+歌曲 / Song & 分数,addMisses,value:Int = 0,Void,PsychLuaApi.hx,原版同名,1280
+歌曲 / Song & 分数,addHits,value:Int = 0,Void,PsychLuaApi.hx,原版同名,1281
+歌曲 / Song & 分数,setMisses,value:Int = 0,Void,PsychLuaApi.hx,原版同名,1282
+歌曲 / Song & 分数,setHits,value:Int = 0,Void,PsychLuaApi.hx,原版同名,1283
+歌曲 / Song & 分数,setRatingPercent,value:Float,Void,PsychLuaApi.hx,原版同名,1284
+歌曲 / Song & 分数,setRatingName,value:String,Void,PsychLuaApi.hx,原版同名,1285
+歌曲 / Song & 分数,setRatingFC,value:String,Void,PsychLuaApi.hx,原版同名,1286
+文本 / Text,updateScoreText,,Void,PsychLuaApi.hx,原版同名,1287
+歌曲 / Song & 分数,setHealthBarColors,"left:String, right:String",Void,PsychLuaApi.hx,原版同名,1306
+歌曲 / Song & 分数,setTimeBarColors,"left:String, right:String",Void,PsychLuaApi.hx,原版同名,1307
+相机 / Camera,getCameraFollowX,,Float,PsychLuaApi.hx,原版同名,1310
+相机 / Camera,getCameraFollowY,,Float,PsychLuaApi.hx,原版同名,1315
+字符串 / String & 颜色,getPixelColor,"obj:String, x:Int, y:Int",Int,PsychLuaApi.hx,原版同名,1320
+精灵 / Sprite 创建与操作,updateHitboxFromGroup,"group:String, index:Int",Void,PsychLuaApi.hx,原版同名,1336
+精灵 / Sprite 创建与操作,luaSpriteAddAnimationByIndices,"tag:String, name:String, prefix:String, indices:String, framerate:Int = 24, loop:Bool = true",Void,PsychLuaApi.hx,原版同名,1341
+组 / Group 与反射,instanceArg,"instanceName:String, ?className:Null<String> = null",Dynamic,PsychLuaApi.hx,原版同名,1352
+Substate / 对话,insertToCustomSubstate,,Void,PsychLuaApi.hx,原版同名,1358
+设置 / 成就 / 翻译 / 通知,getTranslationPhrase,"key:Null<String>, ?defaultPhrase:Null<String> = null, ?values:Null<Array<Dynamic>> = null",String,PsychLuaApi.hx,兼容层独有,1370
+设置 / 成就 / 翻译 / 通知,addTranslationPhrase,"key:Null<String>, ?phrase:Null<String> = null",Void,PsychLuaApi.hx,兼容层独有,1387
+设置 / 成就 / 翻译 / 通知,getFileTranslation,key:Null<String>,String,PsychLuaApi.hx,兼容层独有,1393
+设置 / 成就 / 翻译 / 通知,changeDiscordClientID,?newID:String,Void,PsychLuaApi.hx,兼容层独有,1406
+设置 / 成就 / 翻译 / 通知,changeDiscordPresence,"?details:String, ?state:String, ?smallImageKey:String, ?hasStartTimestamp:Bool, ?endTimestamp:Float, ?largeImageKey:String",Void,PsychLuaApi.hx,兼容层独有,1411
+脚本 / Script 调度,addLuaScript,"luaFile:String, ?ignoreAlreadyRunning:Bool = false",Void,PsychLuaApi.hx,原版同名,1419
+设置 / 成就 / 翻译 / 通知,changeTransStickers,?sticker:String,Void,PsychLuaApi.hx,兼容层独有,1427
+输入 / Input,anyGamepadJustPressed,name:String,Bool,PsychLuaApi.hx,原版同名,1449
+输入 / Input,anyGamepadPressed,name:String,Bool,PsychLuaApi.hx,原版同名,1454
+输入 / Input,anyGamepadReleased,name:String,Bool,PsychLuaApi.hx,原版同名,1459
+输入 / Input,gamepadAnalogX,"id:Int, ?leftStick:Bool = true",Float,PsychLuaApi.hx,原版同名,1464
+输入 / Input,gamepadAnalogY,"id:Int, ?leftStick:Bool = true",Float,PsychLuaApi.hx,原版同名,1471
+输入 / Input,gamepadJustPressed,"id:Int, name:String",Bool,PsychLuaApi.hx,原版同名,1478
+输入 / Input,gamepadPressed,"id:Int, name:String",Bool,PsychLuaApi.hx,原版同名,1484
+输入 / Input,gamepadReleased,"id:Int, name:String",Bool,PsychLuaApi.hx,原版同名,1490
+存档 / Save,saveFile,"path:String, content:String, ?absolute:Bool = false",Bool,PsychLuaApi.hx,原版同名,1501
+存档 / Save,deleteFile,"path:String, ?ignoreModFolders:Bool = false, ?absolute:Bool = false",Bool,PsychLuaApi.hx,原版同名,1520
+存档 / Save,getTextFromFile,"path:String, ?ignoreModFolders:Bool = false",String,PsychLuaApi.hx,原版同名,1543
+存档 / Save,directoryFileList,folder:String,Dynamic,PsychLuaApi.hx,原版同名,1562
+脚本 / Script 调度,removeLuaScript,"luaFile:String, ?ignoreStops:Bool = false",Bool,PsychLuaApi.hx,原版同名,1586
+脚本 / Script 调度,addHScript,"hscriptFile:String, ?ignoreAlreadyRunning:Bool = false",Void,PsychLuaApi.hx,原版同名,1590
+脚本 / Script 调度,removeHScript,"hscriptFile:String, ?ignoreStops:Bool = false",Bool,PsychLuaApi.hx,原版同名,1597
+属性 / 变量 / 调试,removeVar,name:String,Void,PsychLuaApi.hx,兼容层独有,1601
+Haxe 互操作,createCallback,"name:String, func:Dynamic",Void,PsychLuaApi.hx,兼容层独有,1613
+Haxe 互操作,createGlobalCallback,"name:String, func:Dynamic",Void,PsychLuaApi.hx,兼容层独有,1618
+组 / Group 与反射,callMethodFromClass,"className:String, funcToRun:String, ?args:Array<Dynamic>",Dynamic,PsychLuaApi.hx,原版同名,1628
+组 / Group 与反射,addToGroup,"group:String, tag:String, ?index:Int = -1",Void,PsychLuaApi.hx,原版同名,1648
+组 / Group 与反射,removeFromGroup,"group:String, ?index:Int = -1, ?tag:String = null, ?destroy:Bool = true",Void,PsychLuaApi.hx,原版同名,1666
+精灵 / Sprite 创建与操作,makeFlxAnimateSprite,"?x:Float = 0, ?y:Float = 0, ?tag:String = ''",Dynamic,PsychLuaApi.hx,原版同名,1697
+动画 / Animation,loadAnimateAtlas,"tag:String, path:String, ?library:String = ''",Void,PsychLuaApi.hx,原版同名,1703
+动画 / Animation,addAnimationBySymbol,"tag:String, name:String, prefix:String, ?framerate:Float = 24, ?loop:Bool = false",Void,PsychLuaApi.hx,原版同名,1713
+动画 / Animation,addAnimationBySymbolIndices,"tag:String, name:String, prefix:String, indices:Dynamic, ?framerate:Float = 24, ?loop:Bool = false",Void,PsychLuaApi.hx,原版同名,1717
+动画 / Animation,loadMultipleFrames,"variable:String, images:Array<String>",Void,PsychLuaApi.hx,原版同名,1723
+加载 / 预加载,getLoadMax,,Int,PsychLuaApi.hx,兼容层独有,1730
+加载 / 预加载,getLoaded,,Int,PsychLuaApi.hx,兼容层独有,1731
+Substate / 对话,startDialogue,"dialogueFile:String, ?music:String = null",Bool,PsychLuaApi.hx,原版同名,1732
+设置 / 成就 / 翻译 / 通知,achievementExists,name:String,Bool,PsychLuaApi.hx,兼容层独有,1755
+设置 / 成就 / 翻译 / 通知,isAchievementUnlocked,name:String,Dynamic,PsychLuaApi.hx,兼容层独有,1763
+设置 / 成就 / 翻译 / 通知,unlockAchievement,name:String,Dynamic,PsychLuaApi.hx,兼容层独有,1772
+设置 / 成就 / 翻译 / 通知,getAchievementScore,name:String,Float,PsychLuaApi.hx,兼容层独有,1784
+设置 / 成就 / 翻译 / 通知,setAchievementScore,"name:String, ?value:Float = 0, ?saveIfNotUnlocked:Bool = true",Float,PsychLuaApi.hx,兼容层独有,1793
+设置 / 成就 / 翻译 / 通知,addAchievementScore,"name:String, ?value:Float = 1, ?saveIfNotUnlocked:Bool = true",Float,PsychLuaApi.hx,兼容层独有,1809
+存档 / Save,checkFileExists,"filename:String, ?absolute:Bool = false",Bool,PsychLuaApi.hx,原版同名,1894
+文本 / Text,getTextString,tag:String,Dynamic,PsychLuaApi.hx,原版同名,1915
+文本 / Text,setTextString,"tag:String, value:Dynamic",Void,PsychLuaApi.hx,原版同名,1926
+字符串 / String & 颜色,stringStartsWith,"str:String, start:String",Bool,PsychLuaApi.hx,原版同名,1952
+输入 / Input,keyboardJustPressed,name:String,Bool,PsychLuaApi.hx,原版同名,1993
+输入 / Input,keyboardPressed,name:String,Bool,PsychLuaApi.hx,原版同名,1995
+输入 / Input,keyJustPressed,?name:Null<String> = '',Bool,PsychLuaApi.hx,原版同名,2100
+输入 / Input,keyPressed,?name:Null<String> = '',Bool,PsychLuaApi.hx,原版同名,2106
+输入 / Input,keyReleased,?name:Null<String> = '',Bool,PsychLuaApi.hx,原版同名,2110
+设置 / 成就 / 翻译 / 通知,getModSetting,"saveTag:String, ?modName:String = null",Dynamic,PsychLuaApi.hx,原版同名,2119
+设置 / 成就 / 翻译 / 通知,setModSetting,"saveTag:String, value:Dynamic, ?modName:String = null",Void,PsychLuaApi.hx,兼容层独有,2150
+加载 / 预加载,loadGraphic,"variable:String, image:String, ?gridX:Int = 0, ?gridY:Int = 0",Void,PsychLuaApi.hx,原版同名,2171
+加载 / 预加载,loadFrames,"variable:String, image:String, ?spriteType:String = 'auto'",Void,PsychLuaApi.hx,原版同名,2215
+组 / Group 与反射,createInstance,"variableToSave:String, className:String, ?args:Array<Dynamic>",Bool,PsychLuaApi.hx,原版同名,2242
+组 / Group 与反射,addInstance,"objectName:String, ?inFront:Bool = false",Void,PsychLuaApi.hx,原版同名,2289
+组 / Group 与反射,callMethod,"funcToRun:String, ?args:Array<Dynamic>",Dynamic,PsychLuaApi.hx,原版同名,2312
+歌曲 / Song & 分数,restartSong,?skipTransition:Bool = false,Bool,PsychLuaApi.hx,原版同名,2394
+歌曲 / Song & 分数,exitSong,?skipTransition:Bool = false,Bool,PsychLuaApi.hx,原版同名,2416
+歌曲 / Song & 分数,loadSong,"?name:String = null, ?difficultyNum:Dynamic = -1",Bool,PsychLuaApi.hx,原版同名,2432
+Substate / 对话,openCustomSubstate,"name:String, ?stopMusic:Bool = false",Void,PsychLuaApi.hx,原版同名,2472
+Substate / 对话,closeCustomSubstate,,Void,PsychLuaApi.hx,原版同名,2477
+设置 / 成就 / 翻译 / 通知,showNotification,"title:String, ?text:String = '', ?kind:String = 'info', ?duration:Float = 5",Void,PsychLuaApi.hx,兼容层独有,2484
+设置 / 成就 / 翻译 / 通知,showPopUp,"name:String, ?description:String = '', ?icon:String = '', ?song:String = ''",Void,PsychLuaApi.hx,兼容层独有,2489
+属性 / 变量 / 调试,getProperty,"path:String, ?allowMaps:Bool = false",Dynamic,PsychLuaApi.hx,原版同名,2524
+属性 / 变量 / 调试,setProperty,"path:String, value:Dynamic, ?allowMaps:Bool = false, ?allowInstances:Bool = false",Void,PsychLuaApi.hx,原版同名,2525
+属性 / 变量 / 调试,getPropertyFromClass,"className:String, path:String, ?allowMaps:Bool = false",Dynamic,PsychLuaApi.hx,原版同名,2530
+属性 / 变量 / 调试,setPropertyFromClass,"className:String, path:String, value:Dynamic, ?allowMaps:Bool = false, ?allowInstances:Bool = false",Void,PsychLuaApi.hx,原版同名,2560
+属性 / 变量 / 调试,getVar,name:String,Dynamic,PsychLuaApi.hx,原版同名,2591
+属性 / 变量 / 调试,setVar,"name:String, value:Dynamic",Void,PsychLuaApi.hx,原版同名,2592
+组 / Group 与反射,getLuaObject,"name:String, ?text:Bool = false",Dynamic,PsychLuaApi.hx,兼容层独有,2596
+脚本 / Script 调度,close,,Bool,PsychLuaApi.hx,原版同名,2605
+属性 / 变量 / 调试,debugPrint,"?text:Dynamic = '', ?color:Null<String> = 'WHITE'",Void,PsychLuaApi.hx,原版同名,2611
+精灵 / Sprite 创建与操作,luaSpriteExists,tag:String,Bool,PsychLuaApi.hx,原版同名,2618
+文本 / Text,luaTextExists,tag:String,Bool,PsychLuaApi.hx,原版同名,2619
+声音 / Sound & Music,luaSoundExists,tag:String,Bool,PsychLuaApi.hx,原版同名,2620
+坐标 / 几何,midpoint,?tag:Null<String> = 'boyfriend',Dynamic,PsychLuaApi.hx,兼容层独有,2629
+精灵 / Sprite 创建与操作,makeLuaSprite,"tag:String, ?image:String = null, ?x:Float = 0, ?y:Float = 0",Void,PsychLuaApi.hx,原版同名,2634
+精灵 / Sprite 创建与操作,makeAnimatedLuaSprite,"tag:String, ?image:String = null, ?x:Float = 0, ?y:Float = 0, ?spriteType:String = 'auto'",Void,PsychLuaApi.hx,原版同名,2672
+精灵 / Sprite 创建与操作,makeGraphic,"tag:String, width:Int = 256, height:Int = 256, color:String = 'FFFFFF'",Void,PsychLuaApi.hx,原版同名,2685
+精灵 / Sprite 创建与操作,addLuaSprite,"tag:String, ?inFront:Bool = false",Void,PsychLuaApi.hx,原版同名,2697
+精灵 / Sprite 创建与操作,removeLuaSprite,"tag:String, ?destroy:Bool = true, ?group:Null<String> = null",Void,PsychLuaApi.hx,原版同名,2712
+精灵 / Sprite 创建与操作,setObjectOrder,"tag:String, position:Int, ?group:String = null",Void,PsychLuaApi.hx,原版同名,2721
+精灵 / Sprite 创建与操作,getObjectOrder,"tag:String, ?group:String = null",Int,PsychLuaApi.hx,原版同名,2736
+精灵 / Sprite 创建与操作,scaleObject,"tag:String, x:Float, y:Float, ?updateHitbox:Bool = true",Void,PsychLuaApi.hx,原版同名,2742
+精灵 / Sprite 创建与操作,setGraphicSize,"tag:String, x:Float, y:Float = 0, ?updateHitbox:Bool = true",Void,PsychLuaApi.hx,原版同名,2751
+精灵 / Sprite 创建与操作,updateHitbox,tag:String,Void,PsychLuaApi.hx,原版同名,2760
+精灵 / Sprite 创建与操作,screenCenter,"tag:String, ?pos:Null<String> = 'xy'",Void,PsychLuaApi.hx,原版同名,2766
+精灵 / Sprite 创建与操作,setScrollFactor,"tag:String, scrollX:Float, scrollY:Float",Void,PsychLuaApi.hx,原版同名,2784
+相机 / Camera,setObjectCamera,"tag:String, ?camera:Null<String> = 'game'",Void,PsychLuaApi.hx,原版同名,2792
+精灵 / Sprite 创建与操作,setBlendMode,"tag:String, ?blend:Null<String> = ''",Void,PsychLuaApi.hx,原版同名,2840
+加载 / 预加载,precacheImage,"image:String, ?allowGPU:Bool = true",Void,PsychLuaApi.hx,原版同名,2856
+动画 / Animation,addAnimationByPrefix,"tag:String, name:String, prefix:String, ?framerate:Float = 24, ?loop:Bool = true",Void,PsychLuaApi.hx,原版同名,2875
+动画 / Animation,addAnimation,"tag:String, name:String, frames:Dynamic, ?framerate:Float = 24, ?loop:Bool = true",Void,PsychLuaApi.hx,原版同名,2885
+动画 / Animation,addAnimationByIndices,"tag:String, name:String, prefix:Null<String>, indices:Dynamic, ?framerate:Float = 24, ?loop:Bool = false",Void,PsychLuaApi.hx,原版同名,2901
+动画 / Animation,playAnim,"tag:String, name:String, ?forced:Bool = false, ?reverse:Bool = false, ?startFrame:Int = 0",Void,PsychLuaApi.hx,原版同名,2922
+动画 / Animation,addOffset,"tag:String, anim:String, x:Float, y:Float",Void,PsychLuaApi.hx,原版同名,2946
+角色 / Character,characterDance,character:String,Void,PsychLuaApi.hx,原版同名,2952
+文本 / Text,makeLuaText,"tag:String, ?text:Null<String> = '', ?width:Null<Int> = 0, ?x:Float = 0, ?y:Float = 0, ?size:Int = 16",Void,PsychLuaApi.hx,原版同名,3050
+文本 / Text,addLuaText,"tag:String, ?inFront:Bool = false",Void,PsychLuaApi.hx,原版同名,3070
+文本 / Text,removeLuaText,"tag:String, ?destroy:Bool = true",Void,PsychLuaApi.hx,原版同名,3082
+文本 / Text,setTextSize,"tag:String, size:Int",Void,PsychLuaApi.hx,原版同名,3093
+文本 / Text,setTextColor,"tag:String, color:String",Void,PsychLuaApi.hx,原版同名,3101
+文本 / Text,setTextBorder,"tag:String, size:Float, color:String, ?style:String = 'outline'",Void,PsychLuaApi.hx,原版同名,3110
+文本 / Text,setTextAlignment,"tag:String, align:String",Void,PsychLuaApi.hx,原版同名,3132
+文本 / Text,setTextWidth,"tag:String, width:Float",Void,PsychLuaApi.hx,原版同名,3147
+文本 / Text,setTextWordWrap,"tag:String, wrap:Bool",Void,PsychLuaApi.hx,兼容层独有,3153
+Tween / 缓动,doTweenX,"tag:String, vars:String, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3178
+Tween / 缓动,doTweenY,"tag:String, vars:String, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3189
+Tween / 缓动,doTweenAlpha,"tag:String, vars:String, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3200
+Tween / 缓动,doTweenAngle,"tag:String, vars:String, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3211
+Tween / 缓动,doTweenZoom,"tag:String, camera:String, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3218
+Tween / 缓动,cancelTween,tag:String,Void,PsychLuaApi.hx,原版同名,3225
+Tween / 缓动,startTween,"tag:String, vars:String, values:Any = null, duration:Float, ?options:Any = null",Void,PsychLuaApi.hx,原版同名,3236
+Timer / 计时器,runTimer,"tag:String, ?time:Float = 1, ?loops:Int = 1",String,PsychLuaApi.hx,原版同名,3328
+Timer / 计时器,cancelTimer,tag:String,Void,PsychLuaApi.hx,原版同名,3344
+相机 / Camera,setCameraZoom,value:Float,Void,PsychLuaApi.hx,兼容层独有,3361
+相机 / Camera,setCameraScroll,"x:Float, y:Float",Void,PsychLuaApi.hx,原版同名,3363
+相机 / Camera,setCameraFollowPoint,"x:Float, y:Float",Void,PsychLuaApi.hx,原版同名,3369
+相机 / Camera,addCameraFollowPoint,"?x:Float = 0, ?y:Float = 0",Void,PsychLuaApi.hx,原版同名,3370
+相机 / Camera,getCameraScrollX,,Float,PsychLuaApi.hx,原版同名,3372
+相机 / Camera,getCameraScrollY,,Float,PsychLuaApi.hx,原版同名,3378
+相机 / Camera,cameraShake,"camera:String, intensity:Float, duration:Float",Void,PsychLuaApi.hx,原版同名,3384
+相机 / Camera,cameraFlash,"camera:String, color:String, duration:Float, ?forced:Bool = false",Void,PsychLuaApi.hx,原版同名,3399
+相机 / Camera,cameraFade,"camera:String, color:String, duration:Float, ?forced:Bool = false, ?isFadeIn:Bool = false",Void,PsychLuaApi.hx,原版同名,3421
+相机 / Camera,cameraSetTarget,target:String,Void,PsychLuaApi.hx,原版同名,3438
+歌曲 / Song & 分数,getHealth,,Float,PsychLuaApi.hx,原版同名,3457
+歌曲 / Song & 分数,setHealth,value:Float,Void,PsychLuaApi.hx,原版同名,3458
+歌曲 / Song & 分数,addHealth,value:Float,Void,PsychLuaApi.hx,原版同名,3459
+歌曲 / Song & 分数,getSongPosition,,Float,PsychLuaApi.hx,原版同名,3461
+歌曲 / Song & 分数,getScore,,Float,PsychLuaApi.hx,兼容层独有,3462
+歌曲 / Song & 分数,addScore,value:Int = 0,Void,PsychLuaApi.hx,原版同名,3463
+歌曲 / Song & 分数,setScore,value:Int = 0,Void,PsychLuaApi.hx,原版同名,3464
+角色 / Character,getCharacterX,type:String,Float,PsychLuaApi.hx,原版同名,3466
+角色 / Character,setCharacterX,"type:String, value:Float",Void,PsychLuaApi.hx,原版同名,3467
+角色 / Character,getCharacterY,type:String,Float,PsychLuaApi.hx,原版同名,3468
+角色 / Character,setCharacterY,"type:String, value:Float",Void,PsychLuaApi.hx,原版同名,3469
+坐标 / 几何,getMouseX,?camera:Null<String> = 'game',Float,PsychLuaApi.hx,原版同名,3471
+坐标 / 几何,getMouseY,?camera:Null<String> = 'game',Float,PsychLuaApi.hx,原版同名,3472
+歌曲 / Song & 分数,triggerEvent,"name:String, ?value1:String = '', ?value2:String = ''",Bool,PsychLuaApi.hx,原版同名,3478
+歌曲 / Song & 分数,endSong,,Void,PsychLuaApi.hx,原版同名,3483
+歌曲 / Song & 分数,startCountdown,,Void,PsychLuaApi.hx,原版同名,3484
+加载 / 预加载,precacheSound,name:String,Void,PsychLuaApi.hx,原版同名,3485
+加载 / 预加载,precacheMusic,name:String,Void,PsychLuaApi.hx,原版同名,3496
+字符串 / String & 颜色,FlxColor,color:String,Int,PsychLuaApi.hx,原版同名,3507
+字符串 / String & 颜色,getColorFromName,color:String,Int,PsychLuaApi.hx,原版同名,3508
+字符串 / String & 颜色,getColorFromString,color:String,Int,PsychLuaApi.hx,原版同名,3509
+字符串 / String & 颜色,getColorFromHex,color:String,Int,PsychLuaApi.hx,原版同名,3510
+音符 / Note,setActiveNotesCopyY,"copyY:Bool, ?noteType:String = ''",Void,PsychLuaApi.hx,兼容层独有,3525
+组 / Group 与反射,setPropertyFromGroup,"group:String, index:Int, variable:String, value:Dynamic, ?allowMaps:Bool = false, ?allowInstances:Bool = false, ?allowMismatch:Bool = false",Void,PsychLuaApi.hx,原版同名,3544
+组 / Group 与反射,getPropertyFromGroup,"group:String, index:Int, variable:String, ?allowMaps:Bool = false",Dynamic,PsychLuaApi.hx,原版同名,3562
+动画 / Animation,objectPlayAnimation,"tag:String, name:String, ?forced:Bool = false, ?startFrame:Int = 0",Void,PsychLuaApi.hx,原版同名,3576
+角色 / Character,characterPlayAnim,"character:String, name:String, ?forced:Bool = false",Void,PsychLuaApi.hx,原版同名,3589
+Tween / 缓动,doTweenColor,"tag:String, vars:String, color:String, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3598
+Tween / 缓动,noteTweenX,"tag:String, note:Int, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3617
+Tween / 缓动,noteTweenY,"tag:String, note:Int, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3621
+Tween / 缓动,noteTweenAlpha,"tag:String, note:Int, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3625
+Tween / 缓动,noteTweenAngle,"tag:String, note:Int, value:Dynamic, duration:Float, ?ease:Null<String> = 'linear'",Void,PsychLuaApi.hx,原版同名,3629
+文本 / Text,setTextFont,"tag:String, font:String",Void,PsychLuaApi.hx,原版同名,3635
+文本 / Text,setTextHeight,"tag:String, height:Float",Void,PsychLuaApi.hx,原版同名,3689
+文本 / Text,setTextItalic,"tag:String, italic:Bool",Void,PsychLuaApi.hx,原版同名,3695
+精灵 / Sprite 创建与操作,setLuaSpriteScrollFactor,"tag:String, scrollX:Float, scrollY:Float",Void,PsychLuaApi.hx,原版同名,3702
+精灵 / Sprite 创建与操作,luaSpriteMakeGraphic,"tag:String, width:Int = 256, height:Int = 256, color:String = 'FFFFFF'",Void,PsychLuaApi.hx,原版同名,3707
+精灵 / Sprite 创建与操作,luaSpriteAddAnimationByPrefix,"tag:String, name:String, prefix:String, ?framerate:Float = 24, ?loop:Bool = true",Void,PsychLuaApi.hx,原版同名,3712
+精灵 / Sprite 创建与操作,scaleLuaSprite,"tag:String, x:Float, y:Float",Void,PsychLuaApi.hx,原版同名,3719
+随机 / Random,getRandomInt,"min:Int, ?max:Null<Int> = null, ?exclude:Null<String> = ''",Int,PsychLuaApi.hx,原版同名,3732
+随机 / Random,getRandomFloat,"min:Float, ?max:Null<Float> = null, ?exclude:Null<String> = ''",Float,PsychLuaApi.hx,原版同名,3737
+随机 / Random,getRandomBool,chance:Float = 50,Bool,PsychLuaApi.hx,原版同名,3742
+坐标 / 几何,getScreenPositionX,"?tag:Null<String> = 'boyfriend', ?camera:Null<String> = 'game'",Float,PsychLuaApi.hx,原版同名,3748
+坐标 / 几何,getScreenPositionY,"?tag:Null<String> = 'boyfriend', ?camera:Null<String> = 'game'",Float,PsychLuaApi.hx,原版同名,3750
+坐标 / 几何,getMidpointX,?tag:Null<String> = 'boyfriend',Float,PsychLuaApi.hx,原版同名,3752
+坐标 / 几何,getMidpointY,?tag:Null<String> = 'boyfriend',Float,PsychLuaApi.hx,原版同名,3753
+坐标 / 几何,getGraphicMidpointX,?tag:Null<String> = 'boyfriend',Float,PsychLuaApi.hx,原版同名,3754
+坐标 / 几何,getGraphicMidpointY,?tag:Null<String> = 'boyfriend',Float,PsychLuaApi.hx,原版同名,3755
+视频 / Video,startVideo,"videoFile:String, ?canSkip:Bool = true, ?forMidSong:Bool = false, ?shouldLoop:Bool = false, ?playOnLoad:Bool = true",Void,PsychLuaApi.hx,原版同名,3763
+视频 / Video,makeVideoSprite,"tag:String, videoPath:String, ?x:Float = 0, ?y:Float = 0",Void,PsychLuaApi.hx,兼容层独有,3804
+视频 / Video,playVideoSprite,"tag:String, ?shouldLoop:Bool = false",Bool,PsychLuaApi.hx,兼容层独有,3868
+视频 / Video,stopVideoSprite,tag:String,Void,PsychLuaApi.hx,兼容层独有,3903
+视频 / Video,pauseVideoSprite,"tag:String, ?pause:Bool = true",Void,PsychLuaApi.hx,兼容层独有,3920
+视频 / Video,resumeVideoSprite,tag:String,Void,PsychLuaApi.hx,兼容层独有,3939
+视频 / Video,setVideoSpritePos,"tag:String, x:Float, y:Float",Void,PsychLuaApi.hx,兼容层独有,3955
+视频 / Video,removeVideoSprite,tag:String,Void,PsychLuaApi.hx,兼容层独有,3964
+视频 / Video,setVideoBackground,"path:String, ?options:Dynamic = null",Bool,PsychLuaApi.hx,兼容层独有,3985
+视频 / Video,clearVideoBackground,,Void,PsychLuaApi.hx,兼容层独有,4000
+视频 / Video,hasVideoBackground,,Bool,PsychLuaApi.hx,兼容层独有,4004
+视频 / Video,setVideoBackgroundOption,"name:String, value:Dynamic",Bool,PsychLuaApi.hx,兼容层独有,4005
+视频 / Video,pauseVideoBackground,,Void,PsychLuaApi.hx,兼容层独有,4018
+视频 / Video,resumeVideoBackground,,Void,PsychLuaApi.hx,兼容层独有,4022
+视频 / Video,getVideoBackgroundTime,,Float,PsychLuaApi.hx,兼容层独有,4027
+视频 / Video,getVideoBackgroundDuration,,Float,PsychLuaApi.hx,兼容层独有,4028
+Haxe 互操作,runHaxeCode,"code:String, ?varsToBring:Dynamic = null, ?funcToRun:Null<String> = null, ?funcArgs:Null<Array<Dynamic>> = null",Dynamic,PsychLuaApi.hx,原版同名,4030
+Haxe 互操作,runHaxeFunction,"funcToRun:String, ?funcArgs:Null<Array<Dynamic>> = null",Dynamic,PsychLuaApi.hx,原版同名,4040
+Haxe 互操作,addHaxeLibrary,"libName:String, ?libPackage:Null<String> = ''",Void,PsychLuaApi.hx,原版同名,4046
+3D 场景,is3DAvailable,,Bool,PsychLuaApi.hx,兼容层独有,4071
+3D 场景,add3DCamera,"tag:String, x:Float = 0, y:Float = 0, width:Int = 0, height:Int = 0",Bool,PsychLuaApi.hx,兼容层独有,4074
+3D 场景,remove3DCamera,tag:String,Void,PsychLuaApi.hx,兼容层独有,4077
+3D 场景,add3DModel,"tag:String, modelPath:String, ?texturePath:String, scale:Float = 1",Bool,PsychLuaApi.hx,兼容层独有,4080
+3D 场景,set3DCameraPos,"tag:String, x:Float = 0, y:Float = 0, z:Float = -400",Void,PsychLuaApi.hx,兼容层独有,4083
+3D 场景,set3DCameraAngle,"tag:String, x:Float = 0, y:Float = 0, z:Float = 0",Void,PsychLuaApi.hx,兼容层独有,4086
+3D 场景,set3DBackground,"tag:String, alpha:Float = 0",Void,PsychLuaApi.hx,兼容层独有,4089
+3D 场景,set3DModelAngle,"tag:String, index:Int = 1, x:Float = 0, y:Float = 0, z:Float = 0",Void,PsychLuaApi.hx,兼容层独有,4092
+3D 场景,set3DModelScale,"tag:String, index:Int = 1, scale:Float = 1",Void,PsychLuaApi.hx,兼容层独有,4095
+角色 / Character,addCharacterToList,"name:String, type:String",Void,PsychLuaApi.hx,原版同名,4099
+声音 / Sound & Music,playSound,"sound:String, ?volume:Float = 1, ?tag:String = null, ?loop:Bool = false",Void,PsychLuaApi.hx,原版同名,4661
+声音 / Sound & Music,stopSound,tag:String,Void,PsychLuaApi.hx,原版同名,4695
+声音 / Sound & Music,pauseSound,tag:String,Void,PsychLuaApi.hx,原版同名,4696
+声音 / Sound & Music,resumeSound,tag:String,Void,PsychLuaApi.hx,原版同名,4697
+声音 / Sound & Music,playMusic,"sound:String, ?volume:Float = 1, ?loop:Bool = false",Void,PsychLuaApi.hx,原版同名,4698
+Shader,initLuaShader,name:String,Bool,PsychLuaApi.hx,原版同名,4799
+Shader,setSpriteShader,"obj:String, shader:String",Bool,PsychLuaApi.hx,原版同名,4810
+Shader,removeSpriteShader,obj:String,Bool,PsychLuaApi.hx,原版同名,4842
+Shader,getShaderFloat,"obj:String, prop:String",Null<Float>,PsychLuaApi.hx,原版同名,4851
+Shader,getShaderInt,"obj:String, prop:String",Null<Int>,PsychLuaApi.hx,原版同名,4856
+Shader,getShaderBool,"obj:String, prop:String",Null<Bool>,PsychLuaApi.hx,原版同名,4861
+Shader,getShaderFloatArray,"obj:String, prop:String",Null<Array<Float>,PsychLuaApi.hx,原版同名,4866
+Shader,getShaderIntArray,"obj:String, prop:String",Null<Array<Int>,PsychLuaApi.hx,原版同名,4871
+Shader,getShaderBoolArray,"obj:String, prop:String",Null<Array<Bool>,PsychLuaApi.hx,原版同名,4876
+Shader,setShaderFloat,"obj:String, prop:String, value:Float",Bool,PsychLuaApi.hx,原版同名,4882
+Shader,setShaderInt,"obj:String, prop:String, value:Int",Bool,PsychLuaApi.hx,原版同名,4890
+Shader,setShaderBool,"obj:String, prop:String, value:Bool",Bool,PsychLuaApi.hx,原版同名,4898
+Shader,setShaderFloatArray,"obj:String, prop:String, values:Array<Float>",Bool,PsychLuaApi.hx,原版同名,4906
+Shader,setShaderIntArray,"obj:String, prop:String, values:Array<Int>",Bool,PsychLuaApi.hx,原版同名,4914
+Shader,setShaderBoolArray,"obj:String, prop:String, values:Array<Bool>",Bool,PsychLuaApi.hx,原版同名,4922
+Shader,setShaderSampler2D,"obj:String, prop:String, bitmapDataPath:String",Bool,PsychLuaApi.hx,原版同名,4930

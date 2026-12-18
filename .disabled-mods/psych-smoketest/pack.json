@@ -1,0 +1,9 @@
+{
+  "name": "Psych Smoke Test",
+  "version": "1.0.0",
+  "api_version": "1.0.0",
+  "author": "smoketest",
+  "description": "Minimal Lua dispatch smoke test (debugPrint only).",
+  "legacy": false,
+  "hideUpdates": true
+}

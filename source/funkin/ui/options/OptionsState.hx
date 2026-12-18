@@ -1,0 +1,3044 @@
+package funkin.ui.options;
+
+import funkin.util.L10n;
+import flixel.FlxG;
+import flixel.FlxObject;
+import flixel.FlxState;
+import flixel.FlxSprite;
+import flixel.input.gamepad.FlxGamepadInputID;
+import flixel.input.keyboard.FlxKey;
+import flixel.math.FlxMath;
+import flixel.text.FlxText;
+import flixel.util.FlxColor;
+import flixel.util.FlxTimer;
+import funkin.audio.FunkinSound;
+import funkin.graphics.shaders.HSVShader;
+import funkin.input.Controls.Control;
+import funkin.input.Controls.Device;
+import funkin.input.Cursor;
+import funkin.PlayerSettings;
+import funkin.data.freeplay.player.PlayerRegistry;
+import funkin.modding.ModFormat;
+import funkin.ui.transition.FlatWipe;
+import funkin.modding.ModInfo;
+import funkin.modding.ModRegistry;
+import funkin.modding.PolymodHandler;
+import funkin.save.Save;
+import lime.system.System;
+import funkin.ui.AtlasText.AtlasFont;
+import funkin.ui.Codex;
+import funkin.ui.Page;
+import funkin.ui.TextMenuList;
+import funkin.ui.TextMenuList.TextMenuItem;
+import funkin.ui.mainmenu.MainMenuState;
+import funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode;
+import funkin.util.AudioDeviceUtil;
+import funkin.util.FileUtil;
+import funkin.util.HapticUtil.HapticsMode;
+import funkin.util.InputUtil;
+import funkin.util.WindowUtil;
+import funkin.util.logging.CrashHandler;
+import haxe.ui.components.Button;
+import haxe.ui.components.CheckBox;
+import haxe.ui.components.DropDown;
+import haxe.ui.components.HorizontalSlider;
+import haxe.ui.components.Label;
+import haxe.ui.components.Slider;
+import haxe.ui.containers.Box;
+import haxe.ui.containers.HBox;
+import haxe.ui.containers.VBox;
+import haxe.ui.core.BasicItemRenderer;
+import haxe.ui.core.Component;
+import haxe.ui.core.ItemRenderer;
+import haxe.ui.events.MouseEvent;
+import haxe.ui.events.UIEvent;
+import funkin.ui.flat.FlatNavItem;
+import funkin.ui.flat.FlatScroll;
+import funkin.ui.flat.FlatUI;
+import funkin.ui.flat.FlatUIState;
+import lime.ui.WindowVSyncMode;
+import funkin.mobile.input.VirtualKeys;
+import funkin.mobile.ui.FunkinHitbox;
+import funkin.play.notes.NoteDirection;
+import funkin.save.Save.SaveDataMobileCustomButton;
+
+/**
+ * 设置界面（HaxeUI 版）。
+ *
+ * 左侧为分类列表，右侧为当前分类的 HaxeUI 表单页；延迟调整是重交互的校准小游戏，
+ * 仍由 FlxG 实现，选择后切换到 `OffsetCalibrationHostState`。
+ * 所有偏好项直接读写 `Preferences`（与旧版逐字段一致，存档结构不变）。
+ */
+class OptionsState extends FlatUIState
+{
+  public static var instance:Null<OptionsState> = null;
+
+  // 鼓点背景音（主音量为 0，随节拍淡入；给设置界面提供节奏感）。
+  public var drumsBG:FunkinSound;
+
+  // ---- UI 引用 ----
+  var pageContainer:Box;
+  var sidebarButtons:Map<String, FlatNavItem> = [];
+  var currentPageId:String = '';
+
+  /**
+   * 当前页面的内容列表（等槽虚拟滚动，见 `FlatScroll`）。
+   * 之前是左右两列摊开，因为 haxeui-flixel 没有滚动容器 —— 选项一多就会顶到屏幕外。
+   */
+  var pageScroll:Null<FlatScroll> = null;
+
+  var legacyModOptionsActive:Bool = false;
+  var legacyModOptionsBackdrop:Null<FlxSprite> = null;
+  var legacyModOptionsHint:Null<FlxText> = null;
+  var legacyModOptionsPages:Array<Page<OptionsMenuPageName>> = [];
+
+  /**
+   * 侧栏容器与「mod 自定义页」按钮的宿主（mod 页面是运行期才注册的，需要能后加按钮）。
+   */
+  var sidebarScroll:Null<FlatScroll> = null;
+
+  /// mod 注册的分类行插到这个下标之前（也就是「退出」之前）。
+  var sidebarInsertIndex:Int = 0;
+
+  /**
+   * 旧版「偏好设置」页。mod 会往它上面加选项（`createPrefItemCheckbox` 等），
+   * 这些选项由 `ModPreferenceItem` 记录后镜像到 HaxeUI 页面。
+   */
+  var legacyPreferencesPage:Null<PreferencesMenu> = null;
+
+  /**
+   * 已经加进侧栏的 mod 页面名。
+   */
+  var registeredModPages:Array<String> = [];
+
+  /**
+   * 上一次的 mod 选项签名（数量/内容），用于发现 mod 新增选项后重画当前页。
+   */
+  var lastModPrefSignature:String = '';
+
+  /**
+   * 节流计数器：mod 页面同步隔帧执行（见 `syncModPages`）。
+   */
+  var syncTick:Int = 0;
+
+  // ---- 旧版菜单兼容层 ----
+  // 部分 mod 脚本（qt-rewired、Creepypasta JP、SKY REBORN 等）会在进入设置时往
+  // optionsCodex 里挂接自定义页面。Codex 默认隐藏，并从「V-Slice 自定义选项」入口显示。
+  public var optionsCodex:Codex<OptionsMenuPageName>;
+
+  // 旧版菜单记住的光标位置（部分 mod 脚本会读写）。
+  public static var rememberedSelectedIndex:Int = 0;
+
+  /**
+   * 下次进入设置时要停在哪个分类，用完即清。
+   *
+   * 现在浮层关掉后父 State 还在（见 {@link openCustomHitboxEditor}），这里主要是给
+   * 从别处（脚本 / 其它页面）直接跳进设置页时指定落点用。
+   */
+  public static var pendingPage:Null<String> = null;
+
+  // ---- 彩蛋（输入 DEBUG 触发，仿 TitleState） ----
+  final allowedKeys:String = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  final easterEggKeys:Array<String> = ['debug'];
+  var easterEggKeysBuffer:String = '';
+  var easterEggTriggered:Bool = false;
+
+  static inline final UI_FONT_SIZE:Int = 22;
+
+  public function new()
+  {
+    super();
+    instance = this;
+  }
+
+  override function create():Void
+  {
+    // HaxeUI 根组件（MusicBeatState 基类 + haxeui-flixel root Box）。
+    super.create();
+
+    // 鼓点背景音。
+    drumsBG = FunkinSound.load(Paths.music('offsetsLoop/drumsLoop'), 0, true, false, false, false);
+
+    // 背景（旧版同款 menuBG + HSV 偏色，压暗以突出 UI 文本）。
+    var menuBG:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menuBG'));
+    var hsvShader:HSVShader = new HSVShader(-0.6, 0.9, 3.6);
+    menuBG.shader = hsvShader;
+    menuBG.scale.set(1.1, 1.1);
+    menuBG.updateHitbox();
+    menuBG.screenCenter();
+    menuBG.scrollFactor.set();
+    menuBG.zIndex = -100;
+    add(menuBG);
+
+    // HaxeUI 需要鼠标。
+    Cursor.show();
+
+    buildUI();
+
+    // ---- 旧版菜单兼容层（不加入显示列表，仅供 mod 脚本挂接） ----
+    optionsCodex = new Codex<OptionsMenuPageName>(Options);
+    optionsCodex.addPage(Options, new OptionsMenu());
+    var preferencesPage:PreferencesMenu = new PreferencesMenu();
+    optionsCodex.addPage(PreferencesPage, preferencesPage);
+    legacyPreferencesPage = preferencesPage;
+    optionsCodex.addPage(Controls, new ControlsMenu());
+    optionsCodex.exists = false;
+    optionsCodex.visible = false;
+    add(optionsCodex);
+
+    // mod 脚本在 `onStateChangeEnd` 里往 codex 挂页面/选项（比 create 晚一帧），
+    // 所以先同步一次，再在 update 里轮询增量。
+    syncModPages();
+
+    // 按 zIndex 重排绘制顺序：root(zIndex=110) 必须绘制在 menuBG(zIndex=-100) 之上。
+    // （FlxState 不会自动按 zIndex 排序，ChartEditorState 同样在 create 末尾调用 refresh()。）
+    refresh();
+
+    // 注意：这里【不能】开 menuBump。HaxeUI 的 root 挂在 default camera 上，
+    // 而 menuBump 每拍缩放 FlxG.camera.zoom —— UI 会跟着抖，且 haxeui-flixel 的
+    // MouseHelper 用 stage 坐标做命中判定，zoom != 1 时点击位置会整体偏移。
+    // menuBumpEnabled 保持 false（MusicBeatState 默认值）。
+  }
+
+  function updateMusicAndEasterEgg(elapsed:Float):Void
+  {
+    // 主音量统一调到 0.5（从游戏内返回时可能被调低过）。
+    if (FlxG.sound.music != null) FlxG.sound.music.volume = Math.min(FlxG.sound.music.volume + 0.5 * elapsed, 0.5);
+    if (drumsBG != null) drumsBG.volume = Math.min(drumsBG.volume + 0.5 * elapsed, 0.5);
+
+    // 键位绑定捕获期间不做彩蛋检测。
+    if (easterEggTriggered || pendingBind != null) return;
+    var firstKey:FlxKey = FlxG.keys.firstJustPressed();
+    if (firstKey == FlxKey.NONE) return;
+
+    var keyName:String = Std.string(firstKey);
+    if (allowedKeys.contains(keyName))
+    {
+      easterEggKeysBuffer += keyName;
+      if (easterEggKeysBuffer.length > 32) easterEggKeysBuffer = easterEggKeysBuffer.substring(1);
+
+      for (wordRaw in easterEggKeys)
+      {
+        var word:String = wordRaw.toUpperCase();
+        if (easterEggKeysBuffer.contains(word))
+        {
+          // ---- 触发彩蛋 ----
+          easterEggTriggered = true;
+          FlxG.sound.play(Paths.sound('meme1'));
+          FlxG.camera.flash(FlxColor.WHITE, 0.5);
+
+          var easterEggText:FlxText = new FlxText(0, FlxG.height / 2 - 20, FlxG.width, "FUNK YOU DONT DO THIS!!!!!!");
+          easterEggText.setFormat(Paths.uiFont(), 48, FlxColor.YELLOW, CENTER);
+          easterEggText.alignment = CENTER;
+          easterEggText.screenCenter();
+          add(easterEggText);
+
+          // ---- 跳转到 B 站（沿袭旧版行为） ----
+          new FlxTimer().start(0.5, function(timer:FlxTimer)
+          {
+            WindowUtil.openURL("https://space.bilibili.com/1229491958");
+          });
+        }
+      }
+    }
+  }
+
+  // ========================================================================
+  // 主布局：顶栏 + 左侧分类 + 右侧页面容器
+  // ========================================================================
+  /// 扁平化配色：只有三档灰 + 一个强调蓝，不再叠加主题自带的渐变与描边。
+  //
+  // ⚠ 这几个**不能**写成 `inline final`：设置页支持亮/暗两套配色（见 `FlatUI.setTheme`），
+  // 颜色烤成编译期常量之后，切到亮色主题会变成「白面板 + 浅灰字」= 整页看不见。
+  // 改成读 `FlatUI` 的静态属性，页面重建时自然拿到当前主题的颜色。
+  //
+  static var UI_ACCENT(get, never):Int;
+  static var UI_PANEL(get, never):Int;
+  static var UI_DIVIDER(get, never):Int;
+  static var UI_RAISED(get, never):Int;
+  static var UI_TEXT_DIM(get, never):Int;
+  static var UI_TEXT_BODY(get, never):Int;
+
+  static function get_UI_ACCENT():Int return FlatUI.ACCENT;
+  static function get_UI_PANEL():Int return FlatUI.PANEL;
+  static function get_UI_DIVIDER():Int return FlatUI.DIVIDER;
+  static function get_UI_RAISED():Int return FlatUI.RAISED;
+  static function get_UI_TEXT_DIM():Int return FlatUI.TEXT_DIM;
+  static function get_UI_TEXT_BODY():Int return FlatUI.TEXT_BODY;
+
+  /// 侧栏宽度与行高：去掉图标后靠行高与字号撑出体量，一屏约 8 个分类，其余靠滚动。
+  static inline final SIDEBAR_WIDTH:Float = 288;
+  static inline final SIDEBAR_SLOT:Float = 62;
+  static inline final SIDEBAR_ROW:Float = 58;
+
+  /// 枚举下拉框的尺寸。默认控件按内容量宽高，中文长选项会被截断、弹出层一行只有 28px，
+  /// 1080p / 手机上都小得看不清 —— 统一在这里定，所有 `addEnumRow` 调用点一次改完。
+  static inline final ENUM_DROPDOWN_WIDTH:Float = 248;
+  static inline final ENUM_DROPDOWN_HEIGHT:Float = 40;
+  static inline final ENUM_ITEM_HEIGHT:Float = 36;
+  static inline final ENUM_FONT_SIZE:Int = 16;
+
+  function buildUI():Void
+  {
+    root.percentWidth = 100;
+    root.percentHeight = 100;
+    root.zIndex = 110;
+    root.padding = 0;
+    applyFont(root);
+    // 全局基准字号：未显式设置 fontSize 的控件（复选框/滑块/下拉框/按钮等）从此级联。
+    root.customStyle.fontSize = UI_FONT_SIZE;
+    // 整屏压一层暗底：背景图不再干扰阅读，侧栏文字在任何地图上都保持对比度。
+    // Win11 的窗口底是不透明的，0.86 会透出后面的游戏画面（「微微透明」的来源之一）。
+    root.customStyle.backgroundColor = FlatUI.BG;
+    root.customStyle.backgroundOpacity = 1.0;
+
+    var layout:VBox = new VBox();
+    layout.percentWidth = 100;
+    layout.percentHeight = 100;
+    layout.padding = 22;
+    layout.verticalSpacing = 14;
+    applyFont(layout);
+    root.addComponent(layout);
+
+    // ---- 顶栏：只有标题和返回，没有色块、没有分隔线 ----
+    var header:HBox = new HBox();
+    header.percentWidth = 100;
+    applyFont(header);
+    layout.addComponent(header);
+
+    var title:Label = new Label();
+    title.text = L10n.t('options.ui_设置_e366cc');
+    title.fontSize = 28;
+    title.customStyle.fontBold = true;
+    title.color = 0xFFFFFF;
+    title.verticalAlign = 'center';
+    applyFont(title);
+    header.addComponent(title);
+
+    var spacer:Box = new Box();
+    spacer.percentWidth = 100;
+    applyFont(spacer);
+    header.addComponent(spacer);
+
+    var backButton:Button = makeFlatButton(L10n.t('options.ui_返回ESC_554497'), false);
+    backButton.verticalAlign = 'center';
+    backButton.onClick = function(_:MouseEvent)
+    {
+      exitToMainMenu();
+    };
+    header.addComponent(backButton);
+
+    // ---- 主体：左侧分类导航 + 右侧内容面板 ----
+    var body:HBox = new HBox();
+    body.percentWidth = 100;
+    body.percentHeight = 100;
+    body.horizontalSpacing = 18;
+    applyFont(body);
+    layout.addComponent(body);
+
+    // 侧栏每项是一块带底色的圆角卡片（参考 Android 设置的分组列表）。
+    // 分类加上 mod 注册的页面后一屏放不下，所以侧栏本身也是一个等槽滚动列表。
+    sidebarScroll = new FlatScroll();
+    sidebarScroll.slotHeight = SIDEBAR_SLOT;
+    sidebarScroll.width = SIDEBAR_WIDTH;
+    body.addComponent(sidebarScroll);
+
+    pageContainer = FlatUI.panel();
+    pageContainer.paddingLeft = 14;
+    pageContainer.paddingRight = 14;
+    pageContainer.paddingTop = 12;
+    pageContainer.paddingBottom = 12;
+    applyFont(pageContainer);
+    body.addComponent(pageContainer);
+
+    // ---- 分类按钮 ----
+    addCategory('preferences', L10n.t('options.ui_偏好设置_074629'));
+    addCategory('graphics', L10n.t('options.ui_图形_9be72b'));
+    addCategory('audio', L10n.t('options.ui_音频_726dd5'));
+    addCategory('personalization', L10n.t('options.ui_个性化_45b21b'));
+    #if !mobile
+    addCategory('developer', L10n.t('options.ui_开发人员_c5a5cf'));
+    #end
+    addCategory('controls', L10n.t('options.ui_键位_b29ac5'));
+    #if (mobile || virtual_controls)
+    addCategory('hitbox', L10n.t('options.ui_虚拟按键_ab6a07'));
+    #end
+    addCategory('mods', L10n.t('options.ui_Mod管理_575492'));
+    addCategory('modSettings', L10n.t('options.ui_Mod设置_5888d9'));
+    addCategory('vsliceModOptions', L10n.t('options.ui_VSlice自定义选项_d31090'));
+    #if FEATURE_LAG_ADJUSTMENT
+    addCategory('offsets', L10n.t('options.ui_延迟调整_df0d9a'));
+    #end
+    #if android
+    addCategory('dataFolder', L10n.t('options.ui_打开数据文件夹_48c214'));
+    #end
+    addCategory('mystery', L10n.t('options.ui_作弊码_e31b3b'));
+
+    // 存档数据：只给「清除数据」确认框（与旧版一致）。
+    var hasMultipleSaveDataOptions:Bool = false;
+    if (hasMultipleSaveDataOptions)
+    {
+      addCategory('saveData', L10n.t('options.ui_保存数据设置_4567cb'));
+    }
+    else
+    {
+      addCategory('clearData', L10n.t('options.ui_清除数据_d81f0b'));
+    }
+
+    // mod 注册的自定义设置页会插到这个下标之前，也就是排在「退出」上方。
+    sidebarInsertIndex = (sidebarScroll == null) ? 0 : sidebarScroll.getRowCount();
+
+    addCategory('exit', L10n.t('options.ui_退出_c39922'));
+
+    // 从独立子页面（自定义按键编辑器）回来时直接停在那页。
+    final initialPage:Null<String> = pendingPage;
+    pendingPage = null;
+    showPage(initialPage ?? 'preferences');
+  }
+
+  function addCategory(id:String, label:String):Void
+  {
+    var item:FlatNavItem = makeSidebarItem(label);
+    item.onClick = function(_:MouseEvent)
+    {
+      selectCategory(id);
+    };
+    if (sidebarScroll != null) sidebarScroll.addRow(item);
+    sidebarButtons.set(id, item);
+  }
+
+  /**
+   * 侧栏项：纯文字 + 半透明圆角底（见 `FlatNavItem`）。
+   */
+  function makeSidebarItem(label:String):FlatNavItem
+  {
+    return new FlatNavItem(label, SIDEBAR_ROW);
+  }
+
+  /**
+   * 扁平按钮：纯色底 + 圆角，没有渐变、没有描边。
+   *
+   * 主题里的 `.button` 用 `background: A B vertical` 声明了渐变，只覆盖 `backgroundColor`
+   * 仍会从新颜色渐变回主题色，所以 `backgroundColorEnd` 必须一起写成同一个值。
+   */
+  function makeFlatButton(text:String, accent:Bool):Button
+  {
+    var button:Button = FlatUI.button(text, accent);
+    applyFont(button);
+    return button;
+  }
+
+  function selectCategory(id:String):Void
+  {
+    switch (id)
+    {
+      case 'offsets':
+        // 校准小游戏（重交互）保留 FlxG 实现。
+        switchOutTo(() -> new OffsetCalibrationHostState());
+      case 'vsliceModOptions':
+        openLegacyModOptions();
+      case 'dataFolder':
+        // 安卓上 mod 在手机存储根目录的 `.Microengine/mods`，不能再拼 applicationStorageDirectory。
+        FileUtil.openFolder(ModRegistry.modsRoot() ?? PolymodHandler.getModFolder());
+      case 'mystery':
+        NumberCodeSubState.openLinkUI();
+      case 'clearData':
+        clearDataPrompt();
+      case 'exit':
+        exitToMainMenu();
+      default:
+        showPage(id);
+    }
+  }
+
+  function showPage(id:String):Void
+  {
+    // 高亮当前分类（仅视觉提示）。
+    for (catId => item in sidebarButtons)
+    {
+      item.selected = (catId == id);
+    }
+
+    pageContainer.removeAllComponents();
+
+    // 单列 + 等槽滚动列表。不能直接用 haxeui 的 ScrollView：flixel 后端没有它的实现，
+    // 内容完全不渲染；也没有裁剪能力，内容上移会直接画出面板外。`FlatScroll` 用「整行
+    // 槽位 + 只显示视口内的行」实现等效滚动，行高统一成 52（槽 56）。
+    pageScroll = new FlatScroll();
+    pageContainer.addComponent(pageScroll);
+
+    // 页面构建整体兜一层 try/catch：某一页抛异常时，玩家看到的是**一块写着原因的提示**
+    // 而不是"点了没反应/整页空白"（后者会被当成"进不去"，且日志里除了栈没有任何线索）。
+    try
+    {
+      buildPageContent(id);
+    }
+    catch (error:Dynamic)
+    {
+      trace(' WARNING '.warning() + '[OptionsState] 构建页面 "$id" 失败：$error');
+      var hint:Label = FlatUI.caption(L10n.t('options.ui_这一页加载失败error_0b4ad3', [error]), 15, FlatUI.TEXT_DIM);
+      hint.percentWidth = 100;
+      hint.wordWrap = true;
+      hint.height = 80;
+      hint.paddingLeft = 8;
+      addPageRow(hint, 2);
+    }
+  }
+
+  /**
+   * 真正把某一页的内容塞进 `pageScroll`。放到独立函数里，好让 `showPage` 统一兜异常。
+   */
+  function buildPageContent(id:String):Void
+  {
+    if (id.startsWith('modpage:'))
+    {
+      // mod 通过 `optionsCodex.addPage(name, new PreferencesMenu())` 注册的自定义设置页。
+      currentPageId = id;
+      buildModPageRows(pageScroll, id.substr('modpage:'.length));
+      return;
+    }
+
+    switch (id)
+    {
+      case 'preferences':
+        currentPageId = 'preferences';
+        buildPreferencesPage(pageScroll);
+      case 'graphics':
+        currentPageId = 'graphics';
+        buildGraphicsPage(pageScroll);
+      case 'audio':
+        currentPageId = 'audio';
+        buildAudioPage(pageScroll);
+      case 'personalization':
+        currentPageId = 'personalization';
+        buildPersonalizationPage(pageScroll);
+      #if !mobile
+      case 'developer':
+        currentPageId = 'developer';
+        buildDeveloperPage(pageScroll);
+      #end
+      case 'controls':
+        currentPageId = 'controls';
+        buildControlsPage(pageScroll);
+      // 注意：这里必须和 `addCategory('hitbox', ...)`、`buildHitboxPage()` 用同一个条件。
+      // 只放宽那两处而漏了这一个，表现就是「侧栏有『虚拟按键』，点进去一片空白」。
+      #if (mobile || virtual_controls)
+      case 'hitbox':
+        currentPageId = 'hitbox';
+        buildHitboxPage(pageScroll);
+      #end
+      case 'mods':
+        currentPageId = 'mods';
+        buildModsPage(pageScroll);
+      case 'modSettings':
+        currentPageId = 'modSettings';
+        buildModSettingsPage(pageScroll);
+      case 'saveData':
+        currentPageId = 'saveData';
+        buildSaveDataPage(pageScroll);
+    }
+  }
+
+  /**
+   * 把一行加进当前页面。`slots` 是这一行占几个槽：默认 1（52px），内容更高的行
+   * （多行说明、按钮组）传 2，高度仍然对齐槽位，滚动时不会出现半行。
+   */
+  function addPageRow(row:Component, slots:Int = 1):Void
+  {
+    if (pageScroll == null) return;
+    pageScroll.addRow(row, slots);
+  }
+
+  /**
+   * 离开设置页时的帘幕时长。
+   *
+   * 设置页是 HaxeUI 的 `UIState`（`root` 是一个大 sprite），进出都**没有** flixel 的
+   * `transIn/transOut` —— 原来所有出口都是硬切：按「返回」的那一帧，整屏设置界面直接
+   * 消失、主菜单直接出现。这就是「设置界面转场很割裂」的直接原因。
+   */
+  inline static var EXIT_COVER_DURATION:Float = 0.22;
+
+  /**
+   * 统一出口：帘幕盖上 → 再 `switchState()`。
+   *
+   * 设置页里往下走的目标五花八门（`MainMenuState` / `PersonalizationState` 是
+   * `MusicBeatState`，`FlatGalleryState` 是 `FlatUIState`，`InitState` 是裸 `FlxState`），
+   * 只有前一类会消费 `skipNextTransIn`。所以跳过黑场这件事交给
+   * `FlatWipe.skipTransInForNextState()` 按真实类型判断，别在这里写死。
+   */
+  function switchOutTo(next:Void->FlxState):Void
+  {
+    FlatWipe.leaveTo(next, EXIT_COVER_DURATION);
+  }
+
+  function exitToMainMenu():Void
+  {
+    Cursor.hide();
+    switchOutTo(() -> new MainMenuState());
+  }
+
+  function openLegacyModOptions():Void
+  {
+    if (optionsCodex == null) return;
+
+    // 侧栏的「当前分类」由 FlatNavItem.selected 表达，不再用整体 opacity 压暗：
+    // 新版侧栏底色是半透明的，再乘一次 0.6 会把文字一起洗淡。
+    legacyModOptionsActive = true;
+    root.hidden = true;
+
+    legacyModOptionsBackdrop = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
+    legacyModOptionsBackdrop.zIndex = -50;
+    add(legacyModOptionsBackdrop);
+
+    optionsCodex.exists = true;
+    optionsCodex.visible = true;
+    optionsCodex.zIndex = 0;
+    legacyModOptionsHint = new FlxText(20, 16, 0, L10n.t('options.ui_ESC返回设置_58d9ae'), 24);
+    legacyModOptionsHint.zIndex = 1;
+    add(legacyModOptionsHint);
+
+    bindLegacyModOptionPages();
+    refresh();
+  }
+
+  function bindLegacyModOptionPages():Void
+  {
+    for (member in optionsCodex.members)
+    {
+      if (member == null || !Std.isOfType(member, Page)) continue;
+
+      var page:Page<OptionsMenuPageName> = cast member;
+      if (legacyModOptionsPages.contains(page)) continue;
+
+      page.onExit.add(closeLegacyModOptions);
+      legacyModOptionsPages.push(page);
+    }
+  }
+
+  function closeLegacyModOptions():Void
+  {
+    if (!legacyModOptionsActive) return;
+
+    legacyModOptionsActive = false;
+    optionsCodex.exists = false;
+    optionsCodex.visible = false;
+    root.hidden = false;
+
+    if (legacyModOptionsBackdrop != null)
+    {
+      remove(legacyModOptionsBackdrop, true);
+      legacyModOptionsBackdrop = null;
+    }
+    if (legacyModOptionsHint != null)
+    {
+      remove(legacyModOptionsHint, true);
+      legacyModOptionsHint = null;
+    }
+    refresh();
+  }
+
+  // ========================================================================
+  // mod 自定义设置（旧版 PreferencesMenu 兼容）
+  // ========================================================================
+
+  /**
+   * 把 mod 脚本注册到旧版 codex 上的页面/选项同步进 HaxeUI 设置界面。
+   *
+   * 两类 mod 写法都要覆盖：
+   * - `optionsCodex.addPage('名字', new PreferencesMenu())` 新建一页，再 `createPrefItem*`；
+   * - 直接往内置的 `preferences` 页追加选项（比如 Sky Redux 的「Toggle Redux UI」）。
+   *
+   * mod 的注入时机是 `STATE_CHANGE_END`，晚于本 state 的 `create()`，因此这里每帧做一次
+   * 增量检查：新页面加一个侧栏分类，选项数量变化就重画当前页。
+   */
+  function syncModPages():Void
+  {
+    if (optionsCodex == null) return;
+
+    // 每帧扫一遍页面表并拼签名太浪费（cpp 上每帧都在分配字符串）。mod 只在进设置后很短一段时间内
+    // 注入，隔 15 帧检查一次完全够用。
+    if (syncTick++ % 15 != 0) return;
+
+    var builtinPages:Array<String> = ['options', 'preferences', 'controls'];
+
+    for (rawName in optionsCodex.listPageNames())
+    {
+      var pageName:String = Std.string(rawName);
+      if (builtinPages.contains(pageName)) continue;
+      if (registeredModPages.contains(pageName)) continue;
+
+      var page:Page<OptionsMenuPageName> = optionsCodex.getPage(rawName);
+      if (page == null) continue;
+
+      if (Std.isOfType(page, PreferencesMenu))
+      {
+        var prefPage:PreferencesMenu = cast page;
+        prefPage.isModPage = true;
+        prefPage.modPageName = pageName;
+      }
+
+      registeredModPages.push(pageName);
+      addModPageCategory(pageName);
+    }
+
+    var signature:String = modPrefSignature();
+    if (signature == lastModPrefSignature) return;
+    lastModPrefSignature = signature;
+
+    // 一行日志就够定位「模组到底有没有把选项交过来」：签名变化说明有页面新增了项，
+    // 用户反馈「选项没出现」时先看这行，再看是不是渲染层的问题。
+    trace('[OptionsState] Mod option signature: $signature');
+
+    // 当前正在看的页面多了选项 —— 重画它，否则用户要切出去再切回来才看得到。
+    if (currentPageId == 'preferences' || currentPageId.startsWith('modpage:'))
+    {
+      showPage(currentPageId);
+    }
+  }
+
+  /**
+   * 所有 mod 选项的签名（各页选项数量拼接），用于低成本检测「有没有新选项」。
+   */
+  function modPrefSignature():String
+  {
+    var parts:Array<String> = [];
+
+    if (legacyPreferencesPage != null) parts.push('preferences:${legacyPreferencesPage.modPrefItems.length}');
+
+    for (pageName in registeredModPages)
+    {
+      var page:Page<OptionsMenuPageName> = optionsCodex.getPage(cast pageName);
+      if (page == null || !Std.isOfType(page, PreferencesMenu)) continue;
+      parts.push('$pageName:${(cast page : PreferencesMenu).modPrefItems.length}');
+    }
+
+    return parts.join(',');
+  }
+
+  /**
+   * 给 mod 自定义设置页在侧栏加一个分类按钮。
+   */
+  function addModPageCategory(pageName:String):Void
+  {
+    var id:String = 'modpage:$pageName';
+    if (sidebarButtons.exists(id)) return;
+
+    var item:FlatNavItem = makeSidebarItem(pageName);
+    item.onClick = function(_:MouseEvent)
+    {
+      selectCategory(id);
+    };
+
+    if (sidebarScroll != null)
+    {
+      sidebarScroll.insertRowAt(sidebarInsertIndex, item);
+      sidebarInsertIndex++;
+    }
+
+    sidebarButtons.set(id, item);
+    trace('[OptionsState] Registered mod options page "$pageName"');
+  }
+
+  /**
+   * 画一个 mod 自定义设置页的全部选项。
+   */
+  function buildModPageRows(page:Component, pageName:String):Void
+  {
+    addPageRow(makePageTitle(pageName));
+
+    var codexPage:Page<OptionsMenuPageName> = optionsCodex?.getPage(cast pageName);
+    if (codexPage == null || !Std.isOfType(codexPage, PreferencesMenu))
+    {
+      addPageRow(makeHintLabel(L10n.t('options.ui_这个页面没有可显示的设置_720a74')));
+      return;
+    }
+
+    var prefPage:PreferencesMenu = cast codexPage;
+    if (prefPage.modPrefItems.length == 0)
+    {
+      addPageRow(makeHintLabel(L10n.t('options.ui_这个模组还没有注册任何设_e71b58')));
+      return;
+    }
+
+    buildModPrefRows(prefPage.modPrefItems);
+  }
+
+  /**
+   * 把 mod 登记的偏好项画成 HaxeUI 行。
+   */
+  function buildModPrefRows(items:Array<ModPreferenceItem>):Void
+  {
+    for (item in items)
+    {
+      if (item == null) continue;
+      // 模组用 `available = false` 声明「这个平台不适用」（Qt Rewired 的移动端开关就是这样），
+      // 原生菜单会把它留在列表里但禁用；在 HaxeUI 里那只是一个点不动的坏行，直接不画。
+      if (!item.available) continue;
+
+      if (item.isNumber)
+      {
+        var formatter:Null<Float->String> = item.numberFormatter;
+        var precision:Int = item.numberPrecision;
+
+        addNumberRow(pageScroll, item.name, item.desc, item.numberMin, item.numberMax, item.numberStep, precision, function()
+        {
+          return item.numberValue;
+        }, function(value:Float)
+        {
+          item.numberValue = value;
+          if (item.onChangeNumber != null) item.onChangeNumber(value);
+          persistModOptions();
+        });
+      }
+      else if (item.isCheckbox)
+      {
+        addBoolRow(pageScroll, item.name, item.desc, function()
+        {
+          return item.boolValue;
+        }, function(value:Bool)
+        {
+          item.boolValue = value;
+          if (item.onChangeBool != null) item.onChangeBool(value);
+          persistModOptions();
+        });
+      }
+      else
+      {
+        var options:Array<
+          {label:String, value:Dynamic}> = [for (key in item.enumKeys) {label: key, value: key}];
+        var currentIndex:Int = item.enumKeys.indexOf(item.enumCurrentKey);
+        if (currentIndex < 0) currentIndex = 0;
+
+        addEnumRow(pageScroll, item.name, item.desc, options, currentIndex, function(value:Dynamic)
+        {
+          var key:String = Std.string(value);
+          item.enumCurrentKey = key;
+          if (item.onChangeEnum != null) item.onChangeEnum(key, item.enumValues.get(key));
+          persistModOptions();
+        });
+      }
+    }
+  }
+
+  /**
+   * mod 的选项回调大多自己写存档，但有些只改内存，这里统一刷一次盘。
+   */
+  function persistModOptions():Void
+  {
+    Save.instance.flush();
+  }
+
+  function makeHintLabel(text:String):Label
+  {
+    var label:Label = FlatUI.caption(text, 14, UI_TEXT_DIM);
+    label.percentWidth = 100;
+    label.paddingLeft = 8;
+    return label;
+  }
+
+  function makePageTitle(text:String):Label
+  {
+    // 标题用主题的 TEXT（亮色主题下是近黑），写死 0xFFFFFF 会变成"白底白字"。
+    var label:Label = FlatUI.caption(text, 22, FlatUI.TEXT);
+    label.customStyle.fontBold = true;
+    label.paddingLeft = 8;
+    return label;
+  }
+
+  /**
+   * 一行设置：`[名称] [描述] [控件]`。
+   *
+   * 每一行是一块 `#24242D` 的圆角卡片（高 52），行与行之间留 4px 缝，由 `FlatScroll` 的
+   * 槽高提供 —— 不再用分隔线，也不用背景框套背景框。参考 Android 设置的分组列表。
+   */
+  function makeRow(name:String, desc:String, control:Component):Component
+  {
+    // 开关是定宽控件（64x36），保持原尺寸靠右停靠；滑块、下拉框这类需要拉伸的控件
+    // 铺满右侧剩余宽度。
+    if (!Std.isOfType(control, FlatSwitch))
+    {
+      control.percentWidth = 100;
+    }
+    control.verticalAlign = 'center';
+
+    var card:Box = FlatUI.settingRow(name, desc, control, 26, 26);
+    applyFont(card);
+    return card;
+  }
+
+  function addBoolRow(page:Component, name:String, desc:String, getter:Void->Bool, setter:Bool->Void):Void
+  {
+    var toggle:FlatSwitch = new FlatSwitch(getter());
+    toggle.onToggled = function()
+    {
+      setter(toggle.selected);
+    };
+    addPageRow(makeRow(name, desc, toggle));
+  }
+
+  function addPercentRow(page:Component, name:String, desc:String, getter:Void->Int, setter:Int->Void):Void
+  {
+    var row:HBox = new HBox();
+    row.percentWidth = 100;
+    applyFont(row);
+
+    var valueLabel:Label = new Label();
+    valueLabel.width = 68;
+    valueLabel.text = '${getter()}%';
+    valueLabel.fontSize = 18;
+    valueLabel.color = UI_TEXT_BODY;
+    valueLabel.verticalAlign = 'center';
+    applyFont(valueLabel);
+    row.addComponent(valueLabel);
+
+    var slider:Slider = new HorizontalSlider();
+    slider.percentWidth = 100;
+    slider.min = 0;
+    slider.max = 100;
+    slider.step = 1;
+    slider.pos = getter();
+    slider.height = 28;
+    slider.verticalAlign = 'center';
+    applyFont(slider);
+    slider.onChange = function(_:UIEvent)
+    {
+      var value:Int = Std.int(slider.pos);
+      valueLabel.text = '$value%';
+      setter(value);
+    };
+    row.addComponent(slider);
+
+    addPageRow(makeRow(name, desc, row));
+  }
+
+  function addNumberRow(page:Component, name:String, desc:String, min:Float, max:Float, step:Float, precision:Int, getter:Void->Float, setter:Float->Void):Void
+  {
+    var row:HBox = new HBox();
+    row.percentWidth = 100;
+    applyFont(row);
+
+    var valueLabel:Label = new Label();
+    valueLabel.width = 68;
+    valueLabel.text = '${FlxMath.roundDecimal(getter(), precision)}';
+    valueLabel.fontSize = 18;
+    valueLabel.color = UI_TEXT_BODY;
+    valueLabel.verticalAlign = 'center';
+    applyFont(valueLabel);
+    row.addComponent(valueLabel);
+
+    var slider:Slider = new HorizontalSlider();
+    slider.percentWidth = 100;
+    slider.min = min;
+    slider.max = max;
+    slider.step = step;
+    slider.pos = getter();
+    slider.height = 28;
+    slider.verticalAlign = 'center';
+    applyFont(slider);
+    slider.onChange = function(_:UIEvent)
+    {
+      var value:Float = FlxMath.roundDecimal(slider.pos, precision);
+      valueLabel.text = '$value';
+      setter(value);
+    };
+    row.addComponent(slider);
+
+    addPageRow(makeRow(name, desc, row));
+  }
+
+  function addEnumRow(page:Component, name:String, desc:String, options:Array<
+    {label:String, value:Dynamic}>, currentIndex:Int, setter:Dynamic->Void):Void
+  {
+    var dropDown:DropDown = new DropDown();
+    applyFont(dropDown);
+
+    // 弹出列表里的每一项都是 itemRenderer 模板的克隆（ListView 走 `Box` 的
+    // `itemRenderer.cloneComponent()`，克隆会原样带走 customStyle），所以把字体直接
+    // 烤进模板是弹层中文最可靠的来源 —— 不依赖 FlatUI.initStyles() 那条全局 CSS 兜底。
+    // 注意 Label 在渲染器内层的 HBox 里，findComponent 必须显式 recursive。
+    var renderer:ItemRenderer = new BasicItemRenderer();
+    applyFont(renderer);
+    // 弹层每一项的行高：默认 28 在 1080p 下挤成一团，字也小。定成 36 + 16px 字号，
+    // 拇指点得中、中文也读得清（列表高度足够时一屏能放 9 项）。
+    renderer.height = ENUM_ITEM_HEIGHT;
+    var rendererLabel:Null<Label> = renderer.findComponent(null, Label, true);
+    if (rendererLabel != null)
+    {
+      applyFont(rendererLabel);
+      rendererLabel.fontSize = ENUM_FONT_SIZE;
+    }
+    dropDown.itemRenderer = renderer;
+
+    for (option in options)
+    {
+      dropDown.dataSource.add({text: option.label});
+    }
+    dropDown.selectedIndex = currentIndex;
+
+    // 控件本体：默认宽度是「内容和内边距」，三个字以上就被截断，下拉箭头也贴着字。
+    // 这里定宽 248 / 高 40，并把字号提到 16 —— 与行高 52 的设置行垂直居中对齐。
+    dropDown.width = ENUM_DROPDOWN_WIDTH;
+    dropDown.height = ENUM_DROPDOWN_HEIGHT;
+    dropDown.customStyle.fontSize = ENUM_FONT_SIZE;
+    // 弹出列表：比控件更宽一点（长选项名不至于被截），高度按「一屏 9 项」给。
+    dropDown.dropdownWidth = ENUM_DROPDOWN_WIDTH + 32;
+    dropDown.dropdownHeight = ENUM_ITEM_HEIGHT * 9;
+    dropDown.dropdownSize = 9;
+
+    // 记住「上一次真正生效的下标」，用来吃掉**同值事件**。
+    // HaxeUI 的后端在控件首次校验/挂载时可能补发一次 change（`selectedIndex` 是在
+    // `onChange` 赋值之前设的，事件却可能延后一帧才来）。对「主题」这种带副作用的 setter
+    // 来说，这一下就等于「刚打开图形页就被 resetState 弹回偏好设置」——也就是"进不去"。
+    var lastIndex:Int = currentIndex;
+
+    dropDown.onChange = function(_:UIEvent)
+    {
+      final index:Int = dropDown.selectedIndex;
+      if (index < 0 || index >= options.length) return;
+      if (index == lastIndex) return;
+      lastIndex = index;
+      setter(options[index].value);
+    };
+    addPageRow(makeRow(name, desc, dropDown));
+  }
+
+  // ========================================================================
+  // 偏好设置页
+  // ========================================================================
+
+  function buildPreferencesPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_偏好设置_074629')));
+
+    // 语言：目前覆盖联机 / 公告 / 每日一言等新界面，老界面文案仍是写死的中文。
+    addEnumRow(page, L10n.t('options.ui_界面语言_7a0878'), L10n.t('options.ui_选择界面文字语言目前联机_5da433'),
+      [{label: L10n.t('options.ui_简体中文_d688a3'), value: 'zh'}, {label: 'English', value: 'en'}], Preferences.LANGUAGES.indexOf(Preferences.language),
+      function(value:Dynamic):Void
+      {
+        Preferences.language = cast value;
+      });
+
+    #if FEATURE_NAUGHTYNESS
+    addBoolRow(page, L10n.t('options.ui_低俗内容_ccf212'), L10n.t('options.ui_启用后游戏将包含低俗内容_6518bd'), () -> Preferences.naughtyness, function(value:Bool):Void
+    {
+      Preferences.naughtyness = value;
+    });
+    #end
+
+    addBoolRow(page, L10n.t('options.ui_下落式_260e1b'), L10n.t('options.ui_启用后游戏中的音符将从顶_277f58'), () -> Preferences.downscroll, function(value:Bool):Void
+    {
+      Preferences.downscroll = value;
+    });
+
+    addPercentRow(page, L10n.t('options.ui_轨道背景_59a8e7'), L10n.t('options.ui_不透明度0100数值越高_44edc9'), () -> Preferences.strumlineBackgroundOpacity, function(value:Int):Void
+    {
+      Preferences.strumlineBackgroundOpacity = value;
+    });
+
+    #if FEATURE_HAPTICS
+    var hapticsOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_全部_a8b0c2'), value: HapticsMode.ALL}, {label: L10n.t('options.ui_仅音符_6c5af6'), value: HapticsMode.NOTES_ONLY}, {
+        label: L10n.t('options.ui_无_d81bb2'),
+        value: HapticsMode.NONE
+      }];
+    var hapticsCurrentLabel:String = switch (Preferences.hapticsMode)
+    {
+      case HapticsMode.ALL: L10n.t('options.ui_全部_a8b0c2');
+      case HapticsMode.NOTES_ONLY: L10n.t('options.ui_仅音符_6c5af6');
+      case HapticsMode.NONE: L10n.t('options.ui_无_d81bb2');
+    };
+    var hapticsIndex:Int = 0;
+    for (i in 0...hapticsOptions.length)
+    {
+      if (hapticsOptions[i].label == hapticsCurrentLabel) hapticsIndex = i;
+    }
+    addEnumRow(page, L10n.t('options.ui_触觉反馈_60c5cb'), L10n.t('options.ui_启用后游戏将播放触觉反馈_d520e1'), hapticsOptions, hapticsIndex, function(value:Dynamic):Void
+    {
+      Preferences.hapticsMode = value;
+    });
+
+    addNumberRow(page, L10n.t('options.ui_触觉强度_f15cd1'), L10n.t('options.ui_触觉反馈的强度数值越大触_03e003'), 0.1, 5, 0.1, 1, () -> Preferences.hapticsIntensityMultiplier, function(value:Float):Void
+    {
+      Preferences.hapticsIntensityMultiplier = value;
+    });
+    #end
+
+    addBoolRow(page, L10n.t('options.ui_闪烁灯光_69e155'), L10n.t('options.ui_启用后游戏将播放闪烁灯光_e90bd2'), () -> Preferences.flashingLights, function(value:Bool):Void
+    {
+      Preferences.flashingLights = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_镜头缩放_d7209d'), L10n.t('options.ui_启用后特定剧情时镜头会放_005e1c'), () -> Preferences.zoomCamera, function(value:Bool):Void
+    {
+      Preferences.zoomCamera = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_启动弹窗公告_2b5d71'), L10n.t('options.ui_启用后进入游戏时会在标题_c01095'), () -> Preferences.showAnnouncements,
+      function(value:Bool):Void
+      {
+        Preferences.showAnnouncements = value;
+      });
+
+    addEnumRow(page, L10n.t('options.ui_节拍跳动_a03015'), L10n.t('options.ui_控制菜单是否随节拍跳动数_29630f'), [{label: L10n.t('options.ui_关_d58a55'), value: 0}, {label: L10n.t('options.ui_轻_9b0f2e'), value: 1}, {label: L10n.t('options.ui_标准_544fac'), value: 2}, {label: L10n.t('options.ui_强_7d0096'), value: 3}],
+      Preferences.menuBumpIntensity, function(value:Dynamic):Void
+    {
+      Preferences.menuBumpIntensity = value;
+    });
+
+    // Psych 的 timeBarType 四档：剩余时间 / 已播放时间 / 歌曲名 / 关闭。
+    var timeBarOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_剩余时间_0445c1'), value: 'Time Left'}, {label: L10n.t('options.ui_已播放时间_f933e3'), value: 'Time Elapsed'}, {label: L10n.t('options.ui_歌曲名_a60879'),
+        value: 'Song Name'}, {label: L10n.t('options.ui_关闭_b15d91'), value: 'Disabled'}];
+    addEnumRow(page, L10n.t('options.ui_歌曲时间条_de7373'), L10n.t('options.ui_歌曲进行时在HUD上显示_c4dbdd'), timeBarOptions, Preferences.TIME_BAR_TYPES.indexOf(Preferences.timeBarType),
+      function(value:Dynamic):Void
+      {
+        Preferences.timeBarType = cast value;
+      });
+
+    addBoolRow(page, L10n.t('options.ui_空按不扣分_fee713'), L10n.t('options.ui_启用后游戏将在玩家按下按_9e4a1d'), () -> Preferences.ghostTapping, function(value:Bool):Void
+    {
+      Preferences.ghostTapping = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_打击音效_e53913'), L10n.t('options.ui_击中音符时播放打击音效_8b40f0'), () -> Preferences.hitSound, function(value:Bool):Void
+    {
+      Preferences.hitSound = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_暂停音乐_d1e3a7'), L10n.t('options.ui_暂停时播放音乐_48c6f2'), () -> Preferences.pauseMusic, function(value:Bool):Void
+    {
+      Preferences.pauseMusic = value;
+    });
+
+    var healthBarOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_原版血条_30d890'), value: 'classic'}, {label: L10n.t('options.ui_图标数值_228bef'), value: 'compact'}];
+    addEnumRow(page, L10n.t('options.ui_生命条显示_d9b5fc'), L10n.t('options.ui_选择游玩时血条与角色的显_f788d7'), healthBarOptions, Preferences.healthBarStyle == 'compact' ? 1 : 0, function(value:Dynamic):Void
+    {
+      Preferences.healthBarStyle = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_多押残影_90a660'), L10n.t('options.ui_按住多个按键时所有按键都_4a87ed'), () -> Preferences.multiPressGhost, function(value:Bool):Void
+    {
+      Preferences.multiPressGhost = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_字幕_a8c3cc'), L10n.t('options.ui_启用后游戏将显示剧情字幕_6f1fc1'), () -> Preferences.subtitles, function(value:Bool):Void
+    {
+      Preferences.subtitles = value;
+    });
+
+    #if !mobile
+    addBoolRow(page, L10n.t('options.ui_失去焦点时暂停_81d855'), L10n.t('options.ui_窗口失去焦点点击其他程序_092bbf'), () -> Preferences.autoPause, function(value:Bool):Void
+    {
+      Preferences.autoPause = value;
+    });
+    #end
+
+    #if FEATURE_SCREENSHOTS
+    addBoolRow(page, L10n.t('options.ui_隐藏鼠标_b32f01'), L10n.t('options.ui_游戏中隐藏鼠标光标截图操_99be2c'), () -> Preferences.shouldHideMouse, function(value:Bool):Void
+    {
+      Preferences.shouldHideMouse = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_精美预览_90b7db'), L10n.t('options.ui_截图时展示预览图_835d71'), () -> Preferences.fancyPreview, function(value:Bool):Void
+    {
+      Preferences.fancyPreview = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_保存时预览_160581'), L10n.t('options.ui_截图保存到磁盘后展示预览_cba4cf'), () -> Preferences.previewOnSave, function(value:Bool):Void
+    {
+      Preferences.previewOnSave = value;
+    });
+    #end
+
+    // mod 脚本直接往内置 preferences 页追加的选项（不新建页面）。
+    appendLegacyPreferencesModRows();
+
+    // ---- 退出游戏 ----
+    // 移动端主菜单已经和桌面统一（不再有悬浮返回键），桌面版也没有窗口外的退出入口，
+    // 所以这里给两端都留一个正经的退出路径。
+    #if sys
+    addPageRow(makePageTitle(L10n.t('options.ui_结束_12f1d7')));
+    var quitBtn:Button = makeFlatButton(L10n.t('options.ui_退出游戏_0eca40'), true);
+    quitBtn.percentWidth = 100;
+    quitBtn.onClick = function(_:MouseEvent)
+    {
+      showConfirm(L10n.t('options.ui_确定要退出游戏吗_3d1712'), L10n.t('options.ui_退出_c39922'), function()
+      {
+        System.exit(0);
+      });
+    };
+    addPageRow(quitBtn);
+    #end
+  }
+
+  /**
+   * 把 mod 往内置 preferences 页追加的选项也画出来。
+   */
+  function appendLegacyPreferencesModRows():Void
+  {
+    if (legacyPreferencesPage == null) return;
+    if (legacyPreferencesPage.modPrefItems.length == 0) return;
+
+    addPageRow(makePageTitle(L10n.t('options.ui_模组设置_c5720a')));
+    buildModPrefRows(legacyPreferencesPage.modPrefItems);
+  }
+
+  // ========================================================================
+  // 图形页
+  // ========================================================================
+
+  function buildGraphicsPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_图形_9be72b')));
+
+    // 界面主题：整套浮动面板的配色（+ haxeui 自带主题）。改完直接重建当前界面，
+    // 否则已经烤进 customStyle 的旧颜色不会变，会看到"白面板里塞着黑开关"。
+    var themeOptions:Array<{label:String, value:Dynamic}> = [{label: L10n.t('options.ui_暗色_adb7e5'), value: 'Dark'}, {label: L10n.t('options.ui_亮色_a32b3b'), value: 'Light'}];
+    var themeIndex:Int = Preferences.isLightTheme() ? 1 : 0;
+
+    addEnumRow(page, L10n.t('options.ui_界面主题_311e51'), L10n.t('options.ui_设置Mod菜单等界面的配_adeec3'), themeOptions, themeIndex,
+      function(value:Dynamic):Void
+      {
+        final next:String = cast value;
+        // 值没变就不重建界面：重建会 `resetState()`，而它一旦在错误时机触发，
+        // 表现就是「点了图形，闪一下又回到偏好设置」。
+        if (next == Preferences.uiTheme) return;
+
+        Preferences.uiTheme = next;
+        funkin.ui.flat.FlatUI.applyThemePreference();
+
+        // 重建界面，让所有控件按新调色板重新生成。
+        // **必须延后一帧**：这里还在下拉框自己的 `onChange` 里，当场 `resetState()` 会把正在
+        // 派发事件的 HaxeUI 根组件拆掉（表现就是"点了没反应/整页消失"）。
+        FlxTimer.wait(0, () ->
+        {
+          // 重建后要停在「图形」页，而不是被 `create()` 丢回偏好设置。
+          pendingPage = 'graphics';
+          if (FlxG.state != null) FlxG.resetState();
+        });
+      });
+
+    // 主题色：单独一页（色卡 + 实时预览 + 明暗）。做成下拉框就没法"点一下看效果"，
+    // 而且以后还会加更多预设。
+    final accentButton:Button = makeFlatButton(L10n.t('options.ui_打开主题色_dcb970'), false);
+    accentButton.onClick = function(_:MouseEvent) switchOutTo(() -> new funkin.ui.theme.ThemeState(() -> new OptionsState()));
+    addPageRow(makeRow(L10n.t('options.ui_主题色_b47707'), L10n.t('options.ui_强调色按钮进度条选歌界面_41497b'), accentButton));
+
+    var qualityOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_高_4296d7'), value: 'High'}, {label: L10n.t('options.ui_中_aed1df'), value: 'Medium'}, {label: L10n.t('options.ui_低_19ac67'), value: 'Low'}];
+    var qualityIndex:Int = switch (Preferences.graphicsQuality)
+    {
+      case 'Medium': 1;
+      case 'Low': 2;
+      default: 0;
+    };
+    addEnumRow(page, L10n.t('options.ui_画质_0e705f'), L10n.t('options.ui_数值越高游戏看起来越好性_2e965a'), qualityOptions, qualityIndex, function(value:Dynamic):Void
+    {
+      Preferences.graphicsQuality = value;
+    });
+
+    #if !(mobile || web)
+    var vsyncOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_关闭_b15d91'), value: WindowVSyncMode.OFF}, {label: L10n.t('options.ui_开启_cc42dd'), value: WindowVSyncMode.ON}, {
+        label: L10n.t('options.ui_自适应_07c60b'),
+        value: WindowVSyncMode.ADAPTIVE
+      }];
+    var vsyncIndex:Int = switch (Preferences.vsyncMode)
+    {
+      case WindowVSyncMode.ON: 1;
+      case WindowVSyncMode.ADAPTIVE: 2;
+      default: 0;
+    };
+    addEnumRow(page, L10n.t('options.ui_垂直同步_ad17b0'), L10n.t('options.ui_启用后防止游戏中出现画面_881cc4'), vsyncOptions, vsyncIndex, function(value:Dynamic):Void
+    {
+      Preferences.vsyncMode = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_无限制帧率_cd25c5'), L10n.t('options.ui_不限制游戏帧率启用后下面_7f3daf'), () -> Preferences.unlockedFramerate, function(value:Bool):Void
+    {
+      Preferences.unlockedFramerate = value;
+    });
+
+    addNumberRow(page, L10n.t('options.ui_帧率_6b160f'), L10n.t('options.ui_游戏帧率上限_a4b472'), 30, 500, 5, 0, () -> Preferences.framerate, function(value:Float):Void
+    {
+      Preferences.framerate = Std.int(value);
+    });
+    #end
+
+    // 转场速度：切场景时的黑场淡出/淡入。`Off` 是硬切，适合嫌等待的玩家；
+    // 「慢」是给录屏/直播用的。改完立刻生效（`InitState.applyTransitionSettings` 之外，
+    // 这里再套一次，避免要重启）。
+    var transitionOptions:Array<
+      {label:String, value:Dynamic}> = [{label: L10n.t('options.ui_关闭硬切_ecdee3'), value: 'Off'}, {label: L10n.t('options.ui_快_8fcedb'), value: 'Fast'}, {label: L10n.t('options.ui_标准_544fac'), value: 'Normal'},
+        {label: L10n.t('options.ui_慢_e0b665'), value: 'Slow'}];
+    var transitionIndex:Int = switch (Preferences.transitionSpeed)
+    {
+      case 'Off': 0;
+      case 'Fast': 1;
+      case 'Slow': 3;
+      default: 2;
+    };
+    addEnumRow(page, L10n.t('options.ui_转场速度_02faff'), L10n.t('options.ui_切换界面时转场动画的时长_86bb9b'), transitionOptions,
+      transitionIndex,
+      function(value:Dynamic):Void
+      {
+        Preferences.transitionSpeed = Std.string(value);
+        funkin.InitState.applyTransitionSettings();
+      });
+
+    #if !mobile
+    addBoolRow(page, L10n.t('options.ui_启动时全屏_bee386'), L10n.t('options.ui_游戏启动时自动全屏_6afb74'), () -> Preferences.autoFullscreen, function(value:Bool):Void
+    {
+      Preferences.autoFullscreen = value;
+    });
+    #end
+  }
+
+  // ========================================================================
+  // 音频页
+  // ========================================================================
+
+  function buildAudioPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_音频_726dd5')));
+
+    addPercentRow(page, L10n.t('options.ui_主音量_5f5aaa'), L10n.t('options.ui_游戏的整体音量_901199'), () -> Std.int(Preferences.masterVolume * 100), function(value:Int):Void
+    {
+      Preferences.masterVolume = value / 100;
+    });
+
+    addPercentRow(page, L10n.t('options.ui_音乐音量_90a699'), L10n.t('options.ui_游戏音乐的整体音量_2ac605'), () -> Std.int(Preferences.musicVolume * 100), function(value:Int):Void
+    {
+      Preferences.musicVolume = value / 100;
+    });
+
+    addPercentRow(page, L10n.t('options.ui_音效音量_56ac95'), L10n.t('options.ui_游戏音效的整体音量_f7df6f'), () -> Std.int(Preferences.sfxVolume * 100), function(value:Int):Void
+    {
+      Preferences.sfxVolume = value / 100;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_静音_351cb1'), L10n.t('options.ui_启用后游戏将静音_d0ce7c'), () -> Preferences.muted, function(value:Bool):Void
+    {
+      Preferences.muted = value;
+    });
+
+    // 输出设备：Windows 特供。列表 = 默认设备 + 所有设备；丢失的已存设备显示为 "(不可用)"。
+    final DEFAULT_DEVICE_LABEL = "默认设备";
+    var savedDevice:String = Preferences.audioOutputDevice;
+    var currentList:Array<String> = AudioDeviceUtil.getDevicesForMenu();
+
+    var deviceLabels:Array<String> = [DEFAULT_DEVICE_LABEL];
+    for (device in currentList)
+    {
+      deviceLabels.push(device);
+    }
+
+    var deviceIndex:Int = 0;
+    if (savedDevice != null && savedDevice != '')
+    {
+      var deviceMissing:Bool = true;
+      for (i in 0...deviceLabels.length)
+      {
+        if (deviceLabels[i] == savedDevice)
+        {
+          deviceIndex = i;
+          deviceMissing = false;
+          break;
+        }
+      }
+      if (deviceMissing)
+      {
+        deviceLabels.push(L10n.t('options.ui_savedDevice不_4712e1', [savedDevice]));
+        deviceIndex = deviceLabels.length - 1;
+      }
+    }
+
+    var deviceOptions:Array<
+      {label:String, value:Dynamic}> = [];
+    for (i in 0...deviceLabels.length)
+    {
+      var label:String = deviceLabels[i];
+      // 把「(不可用)」后缀还原成真实设备名，存档值保持原始字符串。
+      var value:String = (i == deviceIndex && deviceLabels[i].endsWith(L10n.t('options.ui_不可用_6a9126'))) ? savedDevice : label;
+      deviceOptions.push({label: label, value: value});
+    }
+
+    addEnumRow(page, L10n.t('options.ui_输出设备_5f55c1'), L10n.t('options.ui_游戏音频的输出设备需要重_e938a1'), deviceOptions, deviceIndex, function(value:Dynamic):Void
+    {
+      Preferences.audioOutputDevice = value;
+    });
+  }
+
+  // ========================================================================
+  // 个性化页
+  // ========================================================================
+
+  /**
+   * 个性化已经搬到主菜单的独立页面（`PersonalizationState`，带大图预览）。
+   *
+   * 这里只留一个入口，方便从设置里也能进去；真正的编辑界面在那边。
+   */
+  function buildPersonalizationPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_个性化_45b21b')));
+
+    var line:Label = new Label();
+    line.text = L10n.t('options.ui_主菜单背景暂停音乐BFG_d4b50e');
+    line.customStyle.fontSize = 17;
+    line.color = UI_TEXT_BODY;
+    line.percentWidth = 100;
+    line.height = 72;
+    line.paddingLeft = 8;
+    applyFont(line);
+    addPageRow(line, 2);
+
+    var button:Button = makeFlatButton(L10n.t('options.ui_打开个性化_c54eb8'), true);
+    button.onClick = function(_:MouseEvent)
+    {
+      openPersonalization();
+    };
+    addPageRow(makeRow(L10n.t('options.ui_个性化设置_831709'), L10n.t('options.ui_带预览地调整菜单外观_761eb8'), button));
+  }
+
+  /**
+   * 跳到独立页面。
+   *
+   * 沿用「自定义按键」那套做法：先把 root 藏掉，断掉 `MouseHelper` 的伪造 MOUSE_UP 链
+   * （否则同一次点击会把 `switchState` 触发两次，表现成闪一下就回来），下一帧再切。
+   */
+  function openPersonalization():Void
+  {
+    // 顺序很重要：**先**让帘幕盖满，再藏 root。原来是先 `root.hidden = true`，
+    // 玩家会先看到设置页整屏消失、黑一下，然后才轮到转场 —— 那一下空白就是割裂感的来源。
+    FlatWipe.coverState(EXIT_COVER_DURATION, () ->
+    {
+      root.hidden = true;
+
+      // 仍然等一帧再切：HaxeUI 在切换时会补发一次 MOUSE_UP/MOUSE_MOVE，
+      // 不等就会「闪一下就回来」。帘幕这时候还在盖着（`HOLD_TIMEOUT` 兜底），
+      // 所以这一帧的空档玩家看不到。
+      FlxTimer.wait(0, () ->
+      {
+        Cursor.hide();
+        FlatWipe.skipTransInForNextState();
+        FlxG.switchState(() -> new funkin.ui.personalization.PersonalizationState());
+      });
+    });
+  }
+
+  // ========================================================================
+  // 开发人员页
+  // ========================================================================
+  #if !mobile
+  function buildDeveloperPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_开发人员_c5a5cf')));
+
+    #if FEATURE_DEBUG_DISPLAY
+    var displayOptions:Array<
+      {label:String, value:Dynamic}> = [
+        {label: L10n.t('options.ui_详细_1f0a3a'), value: DebugDisplayMode.Advanced},
+        {label: L10n.t('options.ui_简单_d517ac'), value: DebugDisplayMode.Simple},
+        {label: L10n.t('options.ui_仅FPS_f1910d'), value: DebugDisplayMode.Fps},
+        {label: L10n.t('options.ui_关闭_b15d91'), value: DebugDisplayMode.Off}
+    ];
+    var displayIndex:Int = switch (Preferences.debugDisplay)
+    {
+      case DebugDisplayMode.Advanced: 0;
+      case DebugDisplayMode.Simple: 1;
+      case DebugDisplayMode.Fps: 2;
+      default: 3;
+    };
+    addEnumRow(page, L10n.t('options.ui_调试信息显示_5f7ce5'), L10n.t('options.ui_左上角调试信息的显示模式_6fa3e8'), displayOptions, displayIndex, function(value:Dynamic):Void
+    {
+      Preferences.debugDisplay = value;
+    });
+
+    addPercentRow(page, L10n.t('options.ui_调试信息背景_6ab6e1'), L10n.t('options.ui_调试信息背景的不透明度_6155c3'), () -> Std.int(Preferences.debugDisplayBGOpacity), function(value:Int):Void
+    {
+      Preferences.debugDisplayBGOpacity = value;
+    });
+    #end
+
+    #if FEATURE_DEBUG_FUNCTIONS
+    addBoolRow(page, L10n.t('options.ui_显示碰撞箱_6ce061'), L10n.t('options.ui_启用后物件将显示碰撞箱_c345cc'), () -> Preferences.debugDrawBoxes, function(value:Bool):Void
+    {
+      Preferences.debugDrawBoxes = value;
+    });
+
+    addBoolRow(page, L10n.t('options.ui_引擎调试浮层_a38009'), L10n.t('options.ui_启用后将显示引擎的实时调_58ff47'), () -> Preferences.debugStatsOverlay, function(value:Bool):Void
+    {
+      Preferences.debugStatsOverlay = value;
+    });
+    #end
+
+    #if sys
+    var modsFolderBtn:Button = new Button();
+    modsFolderBtn.text = L10n.t('options.ui_打开mods文件夹_3821fe');
+    modsFolderBtn.percentWidth = 100;
+    applyFont(modsFolderBtn);
+    modsFolderBtn.onClick = function(_:MouseEvent)
+    {
+      // 用绝对路径：桌面端 cwd 就是 bin 目录，但安卓上 `getModFolder()` 才是那个可写的绝对目录。
+      FileUtil.openFolder(ModRegistry.modsRoot() ?? PolymodHandler.getModFolder());
+    };
+    addPageRow(modsFolderBtn);
+
+    var gameDirBtn:Button = new Button();
+    gameDirBtn.text = L10n.t('options.ui_打开游戏目录_795b6d');
+    gameDirBtn.percentWidth = 100;
+    applyFont(gameDirBtn);
+    gameDirBtn.onClick = function(_:MouseEvent)
+    {
+      FileUtil.openFolder(Sys.getCwd());
+    };
+    addPageRow(gameDirBtn);
+
+    var logDirBtn:Button = new Button();
+    logDirBtn.text = L10n.t('options.ui_打开日志文件夹_260fd9');
+    logDirBtn.percentWidth = 100;
+    applyFont(logDirBtn);
+    logDirBtn.onClick = function(_:MouseEvent)
+    {
+      FileUtil.openFolder(CrashHandler.LOG_FOLDER);
+    };
+    addPageRow(logDirBtn);
+    #end
+
+    // 平面 UI 预览：这套零件（卡片 / 设置行 / 胶囊开关 / 等槽滚动）的用法示例，
+    // 其它 State 要复用时可以直接看那个文件的 create()。
+    var galleryButton:Button = makeFlatButton(L10n.t('options.ui_打开_d7098f'), true);
+    galleryButton.onClick = function(_:MouseEvent)
+    {
+      switchOutTo(() -> new funkin.ui.flat.FlatGalleryState());
+    };
+    addPageRow(FlatUI.settingRow(L10n.t('options.ui_平面UI预览_d9c648'), L10n.t('options.ui_扁平控件与滚动列表示例_2006ed'), galleryButton));
+  }
+  #end
+
+  // ========================================================================
+  // 键位页（HaxeUI 版，绑定逻辑与旧版 ControlsMenu 一致）
+  // ========================================================================
+  // 键位页的一行：一个操作 + 两列键位（键盘 / 手柄各两列）。类型定义见文件末尾的 ControlRow。
+  // 每个操作显示的键位列数（与旧版 ControlsMenu 一致）。
+  public static inline final COLUMNS:Int = 2;
+
+  // 冲突组（与旧版 ControlsMenu 一致）：组内任意两个操作绑了同一键时自动交换。
+  static final CONTROL_GROUPS:Array<Array<Control>> = [[NOTE_UP, NOTE_DOWN, NOTE_LEFT, NOTE_RIGHT], [UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, ACCEPT, BACK], [CUTSCENE_ADVANCE], [FREEPLAY_FAVORITE, FREEPLAY_LEFT, FREEPLAY_RIGHT, FREEPLAY_CHAR_SELECT], [WINDOW_FULLSCREEN, #if FEATURE_SCREENSHOTS WINDOW_SCREENSHOT, #end], [VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE], [#if FEATURE_DEBUG_MENU DEBUG_MENU, #end#if FEATURE_CHART_EDITOR DEBUG_CHART, #end#if FEATURE_STAGE_EDITOR DEBUG_STAGE, #end DEBUG_DISPLAY]];
+
+  var controlRows:Array<ControlRow> = [];
+  var controlGroups:Array<Array<Int>> = []; // 组 -> 行下标列表（冲突交换用）
+  var currentDevice:Device = Device.Keys;
+  var pendingBind:Null<
+    {row:ControlRow, col:Int, keyUsedToEnter:Int}> = null;
+  var actionPrevented:Bool = false;
+  var controlsStatusLabel:Null<Label> = null;
+
+  function buildControlsPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_键位_b29ac5')));
+
+    controlsStatusLabel = new Label();
+    controlsStatusLabel.percentWidth = 100;
+    controlsStatusLabel.fontSize = 18;
+    controlsStatusLabel.text = L10n.t('options.ui_点击右侧键位按钮后按任意_88a9a2');
+    applyFont(controlsStatusLabel);
+    addPageRow(controlsStatusLabel);
+
+    // 设备切换（存在手柄时；与旧版一致：键盘 + 第一个活动手柄）。
+    if (FlxG.gamepads.numActiveGamepads > 0)
+    {
+      var deviceBox:HBox = new HBox();
+      deviceBox.percentWidth = 100;
+      applyFont(deviceBox);
+      addPageRow(deviceBox);
+
+      var keysBtn:Button = new Button();
+      keysBtn.text = L10n.t('options.ui_键盘_c35755');
+      applyFont(keysBtn);
+      keysBtn.onClick = function(_:MouseEvent)
+      {
+        currentDevice = Device.Keys;
+        rebuildControlsRows();
+      };
+      deviceBox.addComponent(keysBtn);
+
+      var padBtn:Button = new Button();
+      padBtn.text = L10n.t('options.ui_手柄_6f9590');
+      applyFont(padBtn);
+      padBtn.onClick = function(_:MouseEvent)
+      {
+        currentDevice = Device.Gamepad(FlxG.gamepads.firstActive.id);
+        rebuildControlsRows();
+      };
+      deviceBox.addComponent(padBtn);
+    }
+
+    buildControlRows();
+  }
+
+  /**
+   * 切换键盘/手柄后重建整个页面。
+   *
+   * 键位行现在直接挂在 `FlatScroll` 里（每行一个槽，才能滚动），没有「只清空的子容器」
+   * 可以复用，整页重建最省事；滚动位置回到顶部，正好也符合切换设备后重新看一遍的预期。
+   */
+  function rebuildControlsRows():Void
+  {
+    showPage('controls');
+  }
+
+  function buildControlRows():Void
+  {
+    controlRows = [];
+    controlGroups = [];
+
+    // 与旧版一致：解锁角色不足 2 个时跳过角色选择操作。
+    var freeplayCharacterCount:Int = countUnlockedCharacters();
+    var skipFreeplayCharSelect:Bool = freeplayCharacterCount <= 1;
+
+    var lastPrefix:String = '';
+    var headerIndex:Int = 0;
+
+    for (control in Control.createAll())
+    {
+      if (skipFreeplayCharSelect && control == Control.FREEPLAY_CHAR_SELECT) continue;
+
+      var prefix:String = control.getName().split('_')[0];
+      if (prefix != lastPrefix)
+      {
+        var headerText:String = switch (prefix)
+        {
+          case 'UI': L10n.t('options.ui_界面_785abc');
+          case 'NOTE': L10n.t('options.ui_音符_dd32f4');
+          case 'CUTSCENE': L10n.t('options.ui_过场动画_7258e4');
+          case 'FREEPLAY': L10n.t('options.ui_自由游玩_892a30');
+          case 'WINDOW': L10n.t('options.ui_窗口_5e68f5');
+          case 'VOLUME': L10n.t('options.ui_音量_09b095');
+          case 'DEBUG': L10n.t('options.ui_调试_b7c0bf');
+          default: prefix;
+        };
+
+        var header:Label = new Label();
+        header.text = headerText;
+        header.fontSize = 24;
+        header.customStyle.fontBold = true;
+        header.paddingTop = 10;
+        applyFont(header);
+        addPageRow(header);
+        lastPrefix = prefix;
+      }
+
+      var rowIndex:Int = controlRows.length;
+      var row:ControlRow = {
+        control: control,
+        name: control.getName(),
+        buttons: [],
+        inputs: [],
+        groups: []
+      };
+
+      for (col in 0...COLUMNS)
+      {
+        var button:Button = new Button();
+        button.width = 220;
+        applyFont(button);
+        final r:ControlRow = row;
+        final c:Int = col;
+        button.onClick = function(_:MouseEvent)
+        {
+          onSelectControl(r, c);
+        };
+        row.buttons.push(button);
+      }
+
+      var line:HBox = new HBox();
+      line.percentWidth = 100;
+      applyFont(line);
+
+      var nameLabel:Label = new Label();
+      nameLabel.text = getControlDisplayName(control.getName());
+      // 百分比宽 ≤100%：此前 100% 会把右侧键位按钮挤出容器导致不可见。
+      nameLabel.percentWidth = 40;
+      nameLabel.fontSize = UI_FONT_SIZE;
+      nameLabel.verticalAlign = 'center';
+      applyFont(nameLabel);
+      line.addComponent(nameLabel);
+
+      for (button in row.buttons)
+      {
+        button.verticalAlign = 'center';
+        line.addComponent(button);
+      }
+
+      addPageRow(line);
+      controlRows.push(row);
+    }
+
+    // 冲突组（与旧版一致）：组内任意两个操作绑了同一键时自动交换。
+    for (groupControls in CONTROL_GROUPS)
+    {
+      var groupRows:Array<Int> = [];
+      for (groupControl in groupControls)
+      {
+        for (rowIndex in 0...controlRows.length)
+        {
+          if (controlRows[rowIndex].control == groupControl)
+          {
+            groupRows.push(rowIndex);
+            controlRows[rowIndex].groups.push(controlGroups.length);
+          }
+        }
+      }
+      if (groupRows.length > 0) controlGroups.push(groupRows);
+    }
+
+    refreshControlInputs();
+  }
+
+  function refreshControlInputs():Void
+  {
+    var controls = PlayerSettings.player1.controls;
+    for (row in controlRows)
+    {
+      var list:Array<Int> = controls.getInputsFor(row.control, currentDevice).distinct();
+      row.inputs = [for (i in 0...COLUMNS) i < list.length ? list[i] : -1];
+      for (col in 0...row.buttons.length)
+      {
+        row.buttons[col].text = getControlInputLabel(row.inputs[col]);
+      }
+    }
+  }
+
+  function refreshControlRow(row:ControlRow):Void
+  {
+    for (col in 0...row.buttons.length)
+    {
+      row.buttons[col].text = getControlInputLabel(row.inputs[col]);
+    }
+  }
+
+  function getControlInputLabel(input:Int):String
+  {
+    return input == -1 ? '---' : InputUtil.format(input, currentDevice);
+  }
+
+  function getControlDisplayName(controlName:String):String
+  {
+    return switch (controlName)
+    {
+      case 'NOTE_UP': L10n.t('options.ui_上_af767b');
+      case 'NOTE_LEFT': L10n.t('options.ui_左_d2aff1');
+      case 'NOTE_RIGHT': L10n.t('options.ui_右_4d9c32');
+      case 'NOTE_DOWN': L10n.t('options.ui_下_3850a1');
+      case 'UI_UP': L10n.t('options.ui_上界面_2830b9');
+      case 'UI_LEFT': L10n.t('options.ui_左界面_56ebe8');
+      case 'UI_RIGHT': L10n.t('options.ui_右界面_9a92fa');
+      case 'UI_DOWN': L10n.t('options.ui_下界面_6c6c89');
+      case 'ACCEPT': L10n.t('options.ui_确认_e83a25');
+      case 'BACK': L10n.t('options.ui_返回_5f4112');
+      case 'PAUSE': L10n.t('options.ui_暂停_8d63ef');
+      case 'RESET': L10n.t('options.ui_重置_4b9c32');
+      case 'CUTSCENE_ADVANCE': L10n.t('options.ui_跳过对话_73db92');
+      case 'FREEPLAY_FAVORITE': L10n.t('options.ui_收藏_ae336c');
+      case 'FREEPLAY_LEFT': L10n.t('options.ui_自由游玩左_0e363b');
+      case 'FREEPLAY_RIGHT': L10n.t('options.ui_自由游玩右_af3a51');
+      case 'FREEPLAY_CHAR_SELECT': L10n.t('options.ui_角色选择_c2076c');
+      case 'FREEPLAY_JUMP_TO_TOP': L10n.t('options.ui_跳到顶部_abe695');
+      case 'FREEPLAY_JUMP_TO_BOTTOM': L10n.t('options.ui_跳到底部_6eb0a8');
+      case 'WINDOW_FULLSCREEN': L10n.t('options.ui_全屏_185926');
+      case 'WINDOW_SCREENSHOT': L10n.t('options.ui_截图_369abf');
+      case 'VOLUME_UP': L10n.t('options.ui_音量_c90e17');
+      case 'VOLUME_DOWN': L10n.t('options.ui_音量_69b06d');
+      case 'VOLUME_MUTE': L10n.t('options.ui_静音_351cb1');
+      case 'DEBUG_MENU': L10n.t('options.ui_调试菜单_aed4f3');
+      case 'DEBUG_CHART': L10n.t('options.ui_谱面编辑器_883023');
+      case 'DEBUG_STAGE': L10n.t('options.ui_舞台编辑器_1190b2');
+      case 'DEBUG_DISPLAY': L10n.t('options.ui_调试显示_1b6bc3');
+      default: controlName;
+    }
+  }
+
+  function countUnlockedCharacters():Int
+  {
+    return PlayerRegistry.instance.countUnlockedCharacters();
+  }
+
+  function onSelectControl(row:ControlRow, col:Int):Void
+  {
+    if (pendingBind != null) return;
+    if (actionPrevented) return;
+
+    var keyUsed:Int = FlxG.keys.firstJustPressed();
+    pendingBind = {row: row, col: col, keyUsedToEnter: keyUsed};
+
+    if (controlsStatusLabel != null)
+    {
+      controlsStatusLabel.text = L10n.t('options.ui_按任意键重新绑定getC_ccfdcc', [getControlDisplayName(row.name), col + 1]);
+    }
+  }
+
+  function cancelBind():Void
+  {
+    pendingBind = null;
+    actionPrevented = false;
+    if (controlsStatusLabel != null)
+    {
+      controlsStatusLabel.text = L10n.t('options.ui_点击右侧键位按钮后按任意_88a9a2');
+    }
+  }
+
+  /**
+   * 与旧版 ControlsMenu 的绑定逻辑逐行对应（冲突组交换 / 同列查重 / 防解绑保护 / 左右列交换）。
+   */
+  function onInputSelect(row:ControlRow, col:Int, input:Int):Void
+  {
+    var controls = PlayerSettings.player1.controls;
+
+    // 防解绑：UI 组的右列绑定在左列存在时不可解绑（旧版语义）。
+    if (input == -1 && !(controlRows.indexOf(row) == 0 && col == 1))
+    {
+      var rightNeighbor:Null<Int> = null;
+      if (col == 0)
+      {
+        rightNeighbor = row.inputs[1];
+      }
+      else
+      {
+        var nextIndex:Int = controlRows.indexOf(row) + 1;
+        if (nextIndex < controlRows.length) rightNeighbor = controlRows[nextIndex].inputs[0];
+      }
+      var inUIGroup:Bool = false;
+      for (groupIndex in row.groups)
+      {
+        if (groupIndex == 1) inUIGroup = true;
+      }
+      if (inUIGroup && rightNeighbor != null && rightNeighbor != -1)
+      {
+        actionPrevented = true;
+        if (controlsStatusLabel != null)
+        {
+          controlsStatusLabel.text = L10n.t('options.ui_你不能解绑那个键ESC关_7ec459');
+        }
+        return;
+      }
+    }
+
+    // 同行查重：两列不能绑同一个键。
+    if (input != -1)
+    {
+      for (otherCol in 0...COLUMNS)
+      {
+        if (row.inputs[otherCol] == input) return;
+      }
+    }
+
+    // 冲突组交换：组内其他操作绑了同一键时，把那个键换成当前列的原绑定。
+    var oldInput:Int = row.inputs[col];
+    for (groupIndex in row.groups)
+    {
+      var group:Array<Int> = controlGroups[groupIndex];
+      for (otherRowIndex in group)
+      {
+        var otherRow:ControlRow = controlRows[otherRowIndex];
+        if (otherRow == row) continue;
+        for (otherCol in 0...COLUMNS)
+        {
+          if (otherRow.inputs[otherCol] == input)
+          {
+            controls.replaceBinding(otherRow.control, currentDevice, oldInput, otherRow.inputs[otherCol]);
+            otherRow.inputs[otherCol] = oldInput;
+            refreshControlRow(otherRow);
+          }
+        }
+      }
+    }
+
+    if (input == -1)
+    {
+      controls.replaceBinding(row.control, currentDevice, FlxKey.NONE, row.inputs[col]);
+      row.inputs[col] = -1;
+      refreshControlRow(row);
+      PlayerSettings.player1.saveControls();
+      cancelBind();
+      return;
+    }
+
+    // 右列：若左列为空，先把新绑定挪到左列。
+    if (col == 1 && row.inputs[0] == -1)
+    {
+      controls.replaceBinding(row.control, currentDevice, input, row.inputs[1]);
+      row.inputs[1] = row.inputs[0];
+      row.inputs[0] = input;
+      refreshControlRow(row);
+      PlayerSettings.player1.saveControls();
+      cancelBind();
+      return;
+    }
+
+    // 左列解绑时若右列有绑定，把右列的挪到左列。
+    if (col == 0 && input == -1 && row.inputs[1] != -1)
+    {
+      controls.replaceBinding(row.control, currentDevice, FlxKey.NONE, row.inputs[0]);
+      row.inputs[0] = row.inputs[1];
+      row.inputs[1] = -1;
+      refreshControlRow(row);
+      PlayerSettings.player1.saveControls();
+      cancelBind();
+      return;
+    }
+
+    controls.replaceBinding(row.control, currentDevice, input, row.inputs[col]);
+    row.inputs[col] = input;
+    refreshControlRow(row);
+    PlayerSettings.player1.saveControls();
+    cancelBind();
+  }
+
+  // ========================================================================
+  // 存档数据页
+  // ========================================================================
+
+  function buildSaveDataPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_保存数据设置_4567cb')));
+
+    var clearBtn:Button = new Button();
+    clearBtn.text = L10n.t('options.ui_清除数据_d81f0b');
+    clearBtn.percentWidth = 100;
+    applyFont(clearBtn);
+    clearBtn.onClick = function(_:MouseEvent)
+    {
+      confirmAndClearData();
+    };
+    addPageRow(clearBtn);
+  }
+
+  function clearDataPrompt():Void
+  {
+    confirmAndClearData();
+  }
+
+#if (mobile || virtual_controls)
+  // ========================================================================
+  // 触屏按键（hitbox）页
+  // ========================================================================
+
+  /**
+   * 4 个方向在 hitbox 里的序号：左 / 下 / 上 / 右（与 `FunkinHitbox` 的创建顺序一致）。
+   */
+  // 存 key、用时再翻：`static final` 在类首次加载时求值，那时资源库可能还没注册，
+  // 直接调 `L10n.t()` 会把翻译永久定格（切语言也不变）。
+  static final HITBOX_BUTTON_LABEL_KEYS:Array<String> = ['options.ui_左键_8b3630', 'options.ui_下键_060e06', 'options.ui_上键_714a2a', 'options.ui_右键_97df31'];
+
+  function buildHitboxPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_触屏按键_16441c')));
+
+    var note:Label = new Label();
+    note.percentWidth = 100;
+    note.fontSize = 14;
+    note.wordWrap = true;
+    note.height = 40;
+    note.text = L10n.t('options.ui_手机平板的按键样式与位置_51c355');
+    applyFont(note);
+    addPageRow(note);
+
+    // ---- 方案 ----
+    var schemes:Array<{label:String, value:Dynamic}> = [];
+    for (scheme in [
+      FunkinHitboxControlSchemes.FourLanes,
+      FunkinHitboxControlSchemes.DoubleThumbTriangle,
+      FunkinHitboxControlSchemes.DoubleThumbSquare,
+      FunkinHitboxControlSchemes.DoubleThumbDPad,
+      FunkinHitboxControlSchemes.Hitbox,
+      FunkinHitboxControlSchemes.Custom,
+      FunkinHitboxControlSchemes.Arrows
+    ])
+    {
+      schemes.push({label: schemeLabel(scheme), value: scheme});
+    }
+
+    var currentIndex:Int = 0;
+    for (i in 0...schemes.length)
+    {
+      if (schemes[i].value == Preferences.controlsScheme) currentIndex = i;
+    }
+
+    addEnumRow(page, L10n.t('options.ui_按键方案_21823e'), '', schemes, currentIndex, function(value:Dynamic)
+    {
+      Preferences.controlsScheme = Std.string(value);
+      // 自定义方案多出一整块编辑入口，选完重画页面。
+      // 必须延到下一帧：这里还在下拉框自己的 onChange 里，立刻销毁整页会把正在用的控件拆掉。
+      FlxTimer.wait(0, () -> showPage('hitbox'));
+    });
+
+    // ---- 显示 / 透明度 ----
+    addBoolRow(page, L10n.t('options.ui_显示按键_ecdb33'), L10n.t('options.ui_关掉后按键不画出来但触摸_3903d4'), () -> Preferences.hitboxVisible, value -> Preferences.hitboxVisible = value);
+
+    addPercentRow(page, L10n.t('options.ui_透明度_34dac4'), '', () -> Std.int(Preferences.hitboxOpacity * 100), function(value:Int)
+    {
+      Preferences.hitboxOpacity = value / 100;
+    });
+
+    // ---- 自定义方案的编辑器入口已挪到主菜单（见 `MainMenuState`）----
+    // 设置页这里只保留方案选择与整体参数；实际「加键 / 映射 / 拖动 / 大小」在主菜单的
+    // 「虚拟按键」里改。以前这个浮层入口埋在设置页、还被 HaxeUI 切换的鼠标事件卡住打不开。
+    final isCustomScheme:Bool = (Preferences.controlsScheme == FunkinHitboxControlSchemes.Custom);
+
+    if (isCustomScheme)
+    {
+      var customNote:Label = new Label();
+      customNote.percentWidth = 100;
+      customNote.fontSize = 13;
+      customNote.wordWrap = true;
+      customNote.height = 74;
+      customNote.text = L10n.t('options.ui_映射可以是左下上右跟着游_c72fe8')
+        + L10n.t('options.ui_mod脚本里的keyPr_1de16c')
+        + L10n.t('options.ui_全局会在游玩之外的所有界_b35fd8');
+      applyFont(customNote);
+      addPageRow(customNote);
+
+      var resetCustomBtn:Button = makeFlatButton(L10n.t('options.ui_恢复默认自定义按键_7954b2'), true);
+      resetCustomBtn.percentWidth = 100;
+      resetCustomBtn.onClick = function(_:MouseEvent)
+      {
+        Preferences.resetCustomButtons();
+        // 默认布局全是「仅游戏内」：全局浮层里如果挂着旧按键，这里要同步摘掉。
+        funkin.mobile.ui.VirtualCustomButtons.refresh();
+        showPage('hitbox');
+      };
+      addPageRow(resetCustomBtn);
+
+      return;
+    }
+
+    // Hitbox 模式：四块贴边全屏判定区，整体缩放/位置/单键调整对它都无效（会把区域挪出屏幕），
+    // 所以这里只留「显示按键 / 透明度」两个通用开关 + 一段说明，然后收尾。
+    if (Preferences.controlsScheme == FunkinHitboxControlSchemes.Hitbox)
+    {
+      var hitboxNote:Label = new Label();
+      hitboxNote.percentWidth = 100;
+      hitboxNote.fontSize = 13;
+      hitboxNote.wordWrap = true;
+      hitboxNote.height = 84;
+      hitboxNote.text = L10n.t('options.ui_经典Hitbox屏幕分成_ddc1a0')
+        + L10n.t('options.ui_每块中央最多一个键帽只显_2f82d9')
+        + L10n.t('options.ui_WASD等第二绑定不会显_06a074');
+      applyFont(hitboxNote);
+      addPageRow(hitboxNote);
+      return;
+    }
+
+    // ---- 整体缩放 ----
+    // 界面上是百分比，存档里存 0.5~2.0 的倍率。
+    addNumberRow(page, L10n.t('options.ui_整体缩放_550a26'), L10n.t('options.ui_按键大小与间距一起缩放_8120ca'), 50, 200, 5, 0, () -> Preferences.hitboxScale * 100, function(value:Float)
+    {
+      Preferences.hitboxScale = value / 100;
+    });
+
+    // ---- 整体位置 ----
+    addNumberRow(page, L10n.t('options.ui_水平位置_a3069a'), L10n.t('options.ui_正数向右_621501'), -400, 400, 5, 0, () -> Preferences.hitboxOffsetX, function(value:Float)
+    {
+      Preferences.hitboxOffsetX = value;
+    });
+
+    addNumberRow(page, L10n.t('options.ui_垂直位置_200ea5'), L10n.t('options.ui_正数向下_af4992'), -400, 400, 5, 0, () -> Preferences.hitboxOffsetY, function(value:Float)
+    {
+      Preferences.hitboxOffsetY = value;
+    });
+
+    // ---- 拖动摆放 ----
+    var dragBtn:Button = new Button();
+    dragBtn.text = L10n.t('options.ui_拖动摆放_05f029');
+    applyFont(dragBtn);
+    dragBtn.onClick = function(_:MouseEvent)
+    {
+      openHitboxEditor();
+    };
+    addPageRow(makeRow(L10n.t('options.ui_拖动摆放_03f9a1'), L10n.t('options.ui_直接拖动每个按键松手即保_fd84e4'), dragBtn));
+
+    // ---- 每个键独立调整 ----
+    addPageRow(makePageTitle(L10n.t('options.ui_单个按键_d88c6c')));
+
+    for (index in 0...HITBOX_BUTTON_LABEL_KEYS.length)
+    {
+      addHitboxButtonRow(index);
+    }
+
+    // ---- 全局「确认 / 返回」虚拟按键 ----
+    // 这两个键不属于音符判定区，而是任何界面都能用的导航键（合成 ENTER / ESC 键盘事件）。
+    addPageRow(makePageTitle(L10n.t('options.ui_确认返回_cba9c1')));
+
+    var navNote:Label = new Label();
+    navNote.percentWidth = 100;
+    navNote.fontSize = 13;
+    navNote.wordWrap = true;
+    navNote.height = 60;
+    navNote.text = L10n.t('options.ui_屏幕上的确认返回两个圆键_5e5bc3')
+      + L10n.t('options.ui_它们发的键跟着你在键位里_306eaf');
+    applyFont(navNote);
+    addPageRow(navNote);
+
+    addBoolRow(page, L10n.t('options.ui_显示确认返回键_2e6ec6'), L10n.t('options.ui_关掉后这两个圆键不再出现_4833c0'), () -> Preferences.virtualNavVisible,
+      function(value:Bool):Void
+      {
+        Preferences.virtualNavVisible = value;
+        funkin.mobile.ui.VirtualNavBar.refresh();
+      });
+
+    addNumberRow(page, L10n.t('options.ui_确认返回大小_cd40e5'), L10n.t('options.ui_两个圆键的直径百分比_c43b0e'), 60, 200, 5, 0, () -> Preferences.virtualNavScale * 100,
+      function(value:Float):Void
+      {
+        Preferences.virtualNavScale = value / 100;
+        funkin.mobile.ui.VirtualNavBar.refresh();
+      });
+
+    addPercentRow(page, L10n.t('options.ui_确认返回透明度_8d6a5b'), L10n.t('options.ui_静止时的不透明度按下会自_c162c2'), () -> Std.int(Preferences.virtualNavOpacity * 100),
+      function(value:Int):Void
+      {
+        Preferences.virtualNavOpacity = value / 100;
+        funkin.mobile.ui.VirtualNavBar.refresh();
+      });
+
+    var navDragBtn:Button = new Button();
+    navDragBtn.text = L10n.t('options.ui_拖动摆放_05f029');
+    applyFont(navDragBtn);
+    navDragBtn.onClick = function(_:MouseEvent)
+    {
+      openVirtualNavEditor();
+    };
+    addPageRow(makeRow(L10n.t('options.ui_确认返回位置_461184'), L10n.t('options.ui_直接把两个圆键拖到顺手的_af2321'), navDragBtn));
+
+    var navResetBtn:Button = makeFlatButton(L10n.t('options.ui_重置确认返回键_de8046'), true);
+    navResetBtn.percentWidth = 100;
+    navResetBtn.onClick = function(_:MouseEvent)
+    {
+      Preferences.resetVirtualNav();
+      funkin.mobile.ui.VirtualNavBar.refresh();
+      showPage('hitbox');
+    };
+    addPageRow(navResetBtn);
+
+    // ---- 重置 ----
+    var resetBtn:Button = makeFlatButton(L10n.t('options.ui_重置触屏按键_453974'), true);
+    resetBtn.percentWidth = 100;
+    resetBtn.onClick = function(_:MouseEvent)
+    {
+      Preferences.resetHitboxCustomisation();
+      showPage('hitbox');
+    };
+    addPageRow(resetBtn);
+
+    if (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows)
+    {
+      var arrowsNote:Label = new Label();
+      arrowsNote.percentWidth = 100;
+      arrowsNote.fontSize = 13;
+      arrowsNote.wordWrap = true;
+      arrowsNote.height = 36;
+      arrowsNote.text = L10n.t('options.ui_箭头方案的按键跟随判定线_7a6bda');
+      applyFont(arrowsNote);
+      addPageRow(arrowsNote);
+    }
+  }
+
+  /**
+   * 打开「确认 / 返回」按键的拖动摆放界面。
+   *
+   * 和 `openHitboxEditor` 一样要把 HaxeUI 根组件藏起来（它是 State 里的一个 sprite，
+   * 留着会盖在浮层上面把触摸吃掉），并且**临时关掉全局按键的输入** —— 否则拖「返回」的时候
+   * 会顺手发出 ESC，浮层当场就关了。
+   */
+  function openVirtualNavEditor():Void
+  {
+    root.hidden = true;
+
+    final globalBar:Null<funkin.mobile.ui.VirtualNavBar> = funkin.mobile.ui.VirtualNavBar.currentBar();
+    if (globalBar != null) globalBar.inputEnabled = false;
+
+    var editor:funkin.ui.options.VirtualNavLayoutSubState = new funkin.ui.options.VirtualNavLayoutSubState();
+    editor.onClosed = function()
+    {
+      if (globalBar != null) globalBar.inputEnabled = true;
+      root.hidden = false;
+      showPage('hitbox');
+    };
+    openSubState(editor);
+  }
+
+  /**
+   * 打开拖动编辑器。
+   *
+   * 编辑期间把 HaxeUI 根组件藏起来：haxeui-flixel 的 `root` 就是 State 里的一个 sprite，
+   * 留着它会盖在浮层底下参与命中，点哪都先被它吃掉。
+   */
+  function openHitboxEditor():Void
+  {
+    root.hidden = true;
+
+    var editor:funkin.ui.options.HitboxLayoutEditor = new funkin.ui.options.HitboxLayoutEditor();
+    editor.onClosed = function()
+    {
+      root.hidden = false;
+      showPage('hitbox');
+    };
+    openSubState(editor);
+  }
+
+  /**
+   * 打开「自定义」按键的编辑界面（{@link funkin.ui.options.CustomControlsSubState}）。
+   *
+   * 要改位置/大小/映射的键可能有十几个，所以占满整屏，但它**是浮层不是 State**：
+   * 从 HaxeUI 页面 `switchState()` 到一个纯 flixel State 时，两侧对鼠标/触摸的判定会打架
+   * （HaxeUI 在切换时还会补一次 MOUSE_UP/MOUSE_MOVE），表现就是「点了没反应」「闪一下就回到
+   * 设置页」。浮层没有状态切换，`close()` 直接回来。
+   *
+   * 打开期间把 HaxeUI 根组件藏起来：`root` 就是 State 里的一个 sprite，留着它会盖在浮层
+   * 底下参与命中，点哪都先被它吃掉。
+   */
+  function openCustomHitboxEditor():Void
+  {
+    root.hidden = true;
+
+    var editor:funkin.ui.options.CustomControlsSubState = new funkin.ui.options.CustomControlsSubState();
+    editor.onClosed = function()
+    {
+      root.hidden = false;
+      showPage('hitbox');
+    };
+    openSubState(editor);
+  }
+
+  /**
+   * 一个按键的 X / Y 偏移与大小，三个滑块挤在同一行（4 个键共 4 行）。
+   */
+  function addHitboxButtonRow(index:Int):Void
+  {
+    var sliders:HBox = new HBox();
+    sliders.percentWidth = 100;
+    sliders.horizontalSpacing = 6;
+    applyFont(sliders);
+
+    var offset:Array<Float> = Preferences.getHitboxButtonOffset(index);
+
+    sliders.addComponent(hitboxSlider('X', -200, 200, offset[0], function(value:Float)
+    {
+      var current:Array<Float> = Preferences.getHitboxButtonOffset(index);
+      Preferences.setHitboxButtonOffset(index, value, current[1]);
+    }));
+
+    sliders.addComponent(hitboxSlider('Y', -200, 200, offset[1], function(value:Float)
+    {
+      var current:Array<Float> = Preferences.getHitboxButtonOffset(index);
+      Preferences.setHitboxButtonOffset(index, current[0], value);
+    }));
+
+    sliders.addComponent(hitboxSlider(L10n.t('options.ui_大小_58f966'), 50, 200, Preferences.getHitboxButtonScale(index) * 100, function(value:Float)
+    {
+      Preferences.setHitboxButtonScale(index, value / 100);
+    }));
+
+    addPageRow(makeRow(L10n.t(HITBOX_BUTTON_LABEL_KEYS[index]), '', sliders));
+  }
+
+  /**
+   * 带短标签的滑块（形如 `X 20 ──●──`），给上面那一行三滑块用。
+   */
+  function hitboxSlider(tag:String, min:Float, max:Float, initial:Float, onChange:Float->Void):Component
+  {
+    var box:HBox = new HBox();
+    box.percentWidth = 33;
+    box.horizontalSpacing = 2;
+    applyFont(box);
+
+    var tagLabel:Label = new Label();
+    tagLabel.width = 32;
+    tagLabel.fontSize = 13;
+    tagLabel.color = UI_TEXT_DIM;
+    tagLabel.text = tag;
+    tagLabel.verticalAlign = 'center';
+    applyFont(tagLabel);
+    box.addComponent(tagLabel);
+
+    var valueLabel:Label = new Label();
+    valueLabel.width = 36;
+    valueLabel.fontSize = 13;
+    valueLabel.color = UI_TEXT_BODY;
+    valueLabel.text = '${Std.int(initial)}';
+    valueLabel.verticalAlign = 'center';
+    applyFont(valueLabel);
+    box.addComponent(valueLabel);
+
+    var slider:Slider = new HorizontalSlider();
+    slider.percentWidth = 100;
+    slider.min = min;
+    slider.max = max;
+    slider.step = 1;
+    slider.pos = initial;
+    slider.height = 24;
+    slider.verticalAlign = 'center';
+    applyFont(slider);
+    slider.onChange = function(_:UIEvent)
+    {
+      var value:Float = Math.round(slider.pos);
+      valueLabel.text = '${Std.int(value)}';
+      onChange(value);
+    };
+    box.addComponent(slider);
+
+    return box;
+  }
+
+  function schemeLabel(scheme:String):String
+  {
+    // 用 if 链而不是 switch：Haxe 只允许 inline / 只读字段作为 match 模式，
+    // `FunkinHitboxControlSchemes` 的常量属于普通静态字段，写成 case 会报
+    // "Only inline or read-only fields can be used as a pattern"。
+    if (scheme == FunkinHitboxControlSchemes.FourLanes) return L10n.t('options.ui_四轨道_f5cdce');
+    if (scheme == FunkinHitboxControlSchemes.DoubleThumbTriangle) return L10n.t('options.ui_双拇指三角_b654d1');
+    if (scheme == FunkinHitboxControlSchemes.DoubleThumbSquare) return L10n.t('options.ui_双拇指方块_974839');
+    if (scheme == FunkinHitboxControlSchemes.DoubleThumbDPad) return L10n.t('options.ui_双拇指十字键_e8565a');
+    if (scheme == FunkinHitboxControlSchemes.Hitbox) return L10n.t('options.ui_Hitbox键盘按键_7ca367');
+    if (scheme == FunkinHitboxControlSchemes.Custom) return L10n.t('options.ui_自定义_f1d4ff');
+    return L10n.t('options.ui_箭头跟随判定线_5a99cd');
+  }
+
+#end
+
+  // ========================================================================
+  // Mod 管理页
+  // ========================================================================
+  // dirName -> 是否启用（页面构建时初始化，复选框实时更新）。
+  var modSelection:Map<String, Bool> = [];
+
+  function buildModsPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_Mod管理_575492')));
+
+    var hint:Label = new Label();
+    hint.percentWidth = 100;
+    hint.fontSize = 14;
+    hint.text = L10n.t('options.ui_勾选要启用的Mod点击保_865ce2');
+    applyFont(hint);
+    addPageRow(hint);
+
+    // 初始化选择状态：玩家从未配置过（存档无列表）时按默认行为显示为"全部启用"。
+    // 列表来自 `ModRegistry`，与 Psych 侧读的是同一份扫描结果，所以第一次安装、还没生成
+    // `_polymod_meta.json` 的 Psych mod 也能在这里出现并开关。
+    ModRegistry.refresh();
+    var mods:Array<ModInfo> = ModRegistry.all();
+
+    for (mod in mods)
+    {
+      modSelection[mod.dirName] = ModRegistry.isEnabled(mod.dirName);
+    }
+
+    // 每个 Mod 一行：标题 + 开关（作者放描述位）。
+    for (mod in mods)
+    {
+      var dirName:String = mod.dirName;
+      var authorText:String = (mod.author != null && mod.author.length > 0) ? L10n.t('options.ui_作者modauthor_a1755c', [mod.author]) : '';
+      // 格式角标：MicroMod 是「一个模组只做一件事」的轻量格式，和 Psych 一样在模组列表里标出来，
+      // 否则玩家看到一堆同名作者的条目分不清哪种是哪种。
+      if (mod.format == ModFormat.Psych) authorText = (authorText.length > 0 ? authorText + '    ' : '') + 'PSYCH';
+      else if (mod.format == ModFormat.MicroMod) authorText = (authorText.length > 0 ? authorText + '    ' : '') + 'MICROMOD';
+
+      var toggle:FlatSwitch = new FlatSwitch(modSelection[dirName] == true);
+      toggle.onToggled = function()
+      {
+        modSelection[dirName] = toggle.selected;
+      };
+
+      addPageRow(makeRow(mod.title, authorText, toggle));
+    }
+
+    if (mods.length == 0)
+    {
+      var emptyLabel:Label = new Label();
+      emptyLabel.percentWidth = 100;
+      emptyLabel.fontSize = 16;
+      emptyLabel.text = L10n.t('options.ui_mods文件夹里没有检测_48a516');
+      applyFont(emptyLabel);
+      addPageRow(emptyLabel);
+      return;
+    }
+
+    // ---- 操作按钮 ----
+    var actions:HBox = new HBox();
+    actions.percentWidth = 100;
+    actions.horizontalSpacing = 10;
+    actions.paddingTop = 6;
+    applyFont(actions);
+
+    var enableAllBtn:Button = makeFlatButton(L10n.t('options.ui_全部启用_f9e60a'), false);
+    enableAllBtn.percentWidth = 30;
+    enableAllBtn.onClick = function(_:MouseEvent)
+    {
+      for (dir in modSelection.keys())
+      {
+        modSelection[dir] = true;
+      }
+      showPage('mods'); // 重建页面刷新开关
+    };
+    actions.addComponent(enableAllBtn);
+
+    var disableAllBtn:Button = makeFlatButton(L10n.t('options.ui_全部禁用_ed3af9'), false);
+    disableAllBtn.percentWidth = 30;
+    disableAllBtn.onClick = function(_:MouseEvent)
+    {
+      for (dir in modSelection.keys())
+      {
+        modSelection[dir] = false;
+      }
+      showPage('mods');
+    };
+    actions.addComponent(disableAllBtn);
+
+    var applyBtn:Button = makeFlatButton(L10n.t('options.ui_保存并重启游戏_26ac1c'), true);
+    applyBtn.percentWidth = 35;
+    applyBtn.onClick = function(_:MouseEvent)
+    {
+      applyModSelection(mods);
+    };
+    actions.addComponent(applyBtn);
+
+    addPageRow(actions);
+  }
+
+  /**
+   * 构建"Mod 设置"页面：列出所有已启用 Mod 在 `data/settings.json` 里声明的设置项。
+   *
+   * 读写 Psych 原版同款存档路径 `FlxG.save.data.modSettings`（按 mod 文件夹分组），
+   * 与 `getModSetting` / `setModSetting`（PsychLuaApi）及 hscript 侧（PsychHScript）打通：
+   * 已保存值优先，未保存回退 settings.json 声明的默认 `value`。
+   */
+  function buildModSettingsPage(page:Component):Void
+  {
+    addPageRow(makePageTitle(L10n.t('options.ui_Mod设置_5888d9')));
+
+    var hint:Label = new Label();
+    hint.percentWidth = 100;
+    hint.fontSize = 14;
+    hint.text = L10n.t('options.ui_这里显示各Mod在dat_ff93d1');
+    applyFont(hint);
+    addPageRow(hint);
+
+    // 设置项是 Psych 特性(`data/settings.json`)，所以只列 Psych 格式的 mod；
+    // 列表与开关状态都来自 `ModRegistry`，和 Psych 运行时读到的是同一份判定。
+    // MicroMod 也放进来：`getModSetting` 读的就是 `mods/<目录>/data/settings.json`，与格式无关，
+    // 所以一个自带 settings.json 的 MicroMod 在 Lua 里能拿到默认值，这里也该能改。
+    ModRegistry.refresh();
+    var mods:Array<ModInfo> = ModRegistry.all();
+    if (mods.length == 0)
+    {
+      var emptyLabel:Label = new Label();
+      emptyLabel.percentWidth = 100;
+      emptyLabel.fontSize = 16;
+      emptyLabel.text = L10n.t('options.ui_mods文件夹里没有检测_48a516');
+      applyFont(emptyLabel);
+      addPageRow(emptyLabel);
+      return;
+    }
+
+    var any:Bool = false;
+    for (mod in mods)
+    {
+      if (mod.format != ModFormat.Psych && mod.format != ModFormat.MicroMod) continue;
+      if (!ModRegistry.isEnabled(mod.dirName)) continue;
+
+      var entries:Null<Array<Dynamic>> = readModSettingsFile(mod.dirName);
+      if (entries == null) continue;
+
+      any = true;
+
+      var section:Label = new Label();
+      section.percentWidth = 100;
+      section.fontSize = 20;
+      section.customStyle.fontBold = true;
+      section.text = mod.title;
+      applyFont(section);
+      addPageRow(section);
+
+      for (entry in entries)
+      {
+        if (entry == null) continue;
+
+        var tag:Dynamic = Reflect.field(entry, 'save');
+        if (tag == null || Std.string(tag).length == 0) continue;
+        var saveTag:String = Std.string(tag);
+
+        var name:Dynamic = Reflect.field(entry, 'name');
+        var desc:Dynamic = Reflect.field(entry, 'description');
+        var type:Dynamic = Reflect.field(entry, 'type');
+        var typeName:String = type == null ? '' : Std.string(type);
+        var defValue:Dynamic = Reflect.field(entry, 'value');
+
+        var rowLabel:String = (name != null && Std.string(name).length > 0) ? Std.string(name) : saveTag;
+        var rowDesc:String = (desc != null && Std.string(desc).length > 0) ? Std.string(desc) : '';
+
+        var saved:Dynamic = savedModSettingValue(mod.dirName, saveTag);
+        var current:Dynamic = saved != null ? saved : defValue;
+
+        if (typeName == 'bool')
+        {
+          addPageRow(makeRow(rowLabel, rowDesc, makeBoolSetting(mod.dirName, saveTag, current == true)));
+        }
+        else if (typeName == 'keybind' || typeName == 'key')
+        {
+          // 键位类设置依赖原生按键绑定流程，这里只读展示，不提供编辑。
+          var note:Label = new Label();
+          note.percentWidth = 100;
+          note.fontSize = 13;
+          note.text = L10n.t('options.ui_rowLabel键位设置_92abeb', [rowLabel]);
+          applyFont(note);
+          addPageRow(note);
+        }
+        else
+        {
+          addPageRow(makeRow(rowLabel, rowDesc, makeTextSetting(mod.dirName, saveTag, typeName, current)));
+        }
+      }
+    }
+
+    if (!any)
+    {
+      var emptyLabel:Label = new Label();
+      emptyLabel.percentWidth = 100;
+      emptyLabel.fontSize = 16;
+      emptyLabel.text = L10n.t('options.ui_已启用的Mod里没有声明_e36430');
+      applyFont(emptyLabel);
+      addPageRow(emptyLabel);
+    }
+  }
+
+  /**
+   * 读取某 Mod 的 `data/settings.json`，返回设置项数组；文件缺失或解析失败返回 null。
+   */
+  function readModSettingsFile(dirName:String):Null<Array<Dynamic>>
+  {
+    #if sys
+    var path:Null<String> = funkin.modding.psych.PsychMods.mods('$dirName/data/settings.json');
+    if (path == null || !sys.FileSystem.exists(path)) return null;
+    try
+    {
+      var parsed:Dynamic = funkin.modding.PsychJson.parse(sys.io.File.getContent(path));
+      var list:Array<Dynamic> = cast parsed;
+      return list == null ? null : list;
+    }
+    catch (e:Dynamic)
+    {
+      return null;
+    }
+    #else
+    return null;
+    #end
+  }
+
+  /**
+   * 读取存档里的 mod 设置值（`FlxG.save.data.modSettings[folder][saveTag]`），无则 null。
+   */
+  function savedModSettingValue(folder:String, saveTag:String):Null<Dynamic>
+  {
+    var modSettings:Dynamic = Reflect.field(FlxG.save.data, 'modSettings');
+    if (modSettings == null || !Std.isOfType(modSettings, haxe.Constraints.IMap)) return null;
+    var map:Map<String, Map<String, Dynamic>> = cast modSettings;
+    var perMod:Null<Map<String, Dynamic>> = map.get(folder);
+    return perMod == null ? null : perMod.get(saveTag);
+  }
+
+  /**
+   * 把值写入存档 `FlxG.save.data.modSettings[folder][saveTag]` 并落盘。
+   */
+  function saveModSettingValue(folder:String, saveTag:String, value:Dynamic):Void
+  {
+    var modSettings:Dynamic = Reflect.field(FlxG.save.data, 'modSettings');
+    var map:Map<String, Map<String, Dynamic>>;
+    if (modSettings != null && Std.isOfType(modSettings, haxe.Constraints.IMap))
+    {
+      map = cast modSettings;
+    }
+    else
+    {
+      map = new Map<String, Map<String, Dynamic>>();
+      Reflect.setField(FlxG.save.data, 'modSettings', map);
+    }
+
+    var perMod:Null<Map<String, Dynamic>> = map.get(folder);
+    if (perMod == null)
+    {
+      perMod = new Map<String, Dynamic>();
+      map.set(folder, perMod);
+    }
+    perMod.set(saveTag, value);
+    FlxG.save.flush();
+  }
+
+  /**
+   * 布尔设置：切换后立即写入存档。
+   */
+  function makeBoolSetting(folder:String, saveTag:String, initial:Bool):FlatSwitch
+  {
+    var toggle:FlatSwitch = new FlatSwitch(initial);
+    toggle.onToggled = function()
+    {
+      saveModSettingValue(folder, saveTag, toggle.selected);
+    };
+    return toggle;
+  }
+
+  /**
+   * 文本/数字等设置：flixel 后端的 HaxeUI 没有可用的文本输入组件（TextInput 不是
+   * Component，无法参与布局），这里只读展示当前值；bool 类型走上方复选框可编辑。
+   */
+  function makeTextSetting(folder:String, saveTag:String, typeName:String, current:Dynamic):Label
+  {
+    var label:Label = new Label();
+    label.text = (current == null ? L10n.t('options.ui_未设置_19e218') : Std.string(current)) + L10n.t('options.ui_只读_543be2');
+    label.fontSize = 14;
+    applyFont(label);
+    return label;
+  }
+
+  /**
+   * 应用当前的 mod 勾选并存档（按扫描顺序写入，顺序即加载顺序），然后重启游戏。
+   */
+  function applyModSelection(mods:Array<ModInfo>):Void
+  {
+    var dirs:Array<String> = [];
+    for (mod in mods)
+    {
+      if (modSelection[mod.dirName] == true) dirs.push(mod.dirName);
+    }
+    Save.instance.setEnabledModDirs(dirs); // 空列表自动存为"全部禁用"哨兵
+    Save.instance.flush();
+    // 同步写回 `mods/modsList.txt`（Psych 格式），让 mods 文件夹可双向交换。
+    ModRegistry.writeModsList();
+    restartGame();
+  }
+
+  /**
+   * 重启整个游戏进程 —— Mod 只在启动时（FunkinPreloader）加载，
+   * FlxG.resetGame() 不会重跑 preloader，必须拉起新进程。
+   */
+  function restartGame():Void
+  {
+    #if sys
+    // Sys.command 会阻塞等待子进程退出，经 cmd start 分离启动后立即退出本进程。
+    Sys.command('cmd', ['/c', 'start', '', Sys.programPath()]);
+    #end
+    System.exit(0);
+  }
+
+  function confirmAndClearData():Void
+  {
+    showConfirm(L10n.t('options.ui_这将删除你的所有游玩数据_04cecf'), L10n.t('options.ui_清除_4403fc'), function():Void
+    {
+      Save.clearData();
+      switchOutTo(() -> new funkin.InitState());
+    });
+  }
+
+  // ---- 确认对话框 ----
+  var confirmOverlay:Null<Box> = null;
+
+  function showConfirm(text:String, confirmText:String, onConfirm:Void->Void):Void
+  {
+    closeConfirm();
+
+    var overlay:Box = new Box();
+    overlay.percentWidth = 100;
+    overlay.percentHeight = 100;
+    overlay.styleString = 'background-color: rgba(0, 0, 0, 0.75); horizontal-alignment: center; vertical-alignment: center;';
+    applyFont(overlay);
+
+    var dialog:Box = new Box();
+    dialog.width = 760;
+    dialog.padding = 24;
+    dialog.styleString = 'background-color: #1b1b1f; horizontal-alignment: center;';
+    applyFont(dialog);
+    overlay.addComponent(dialog);
+
+    var textLabel:Label = new Label();
+    textLabel.text = text;
+    textLabel.percentWidth = 100;
+    textLabel.fontSize = 22;
+    applyFont(textLabel);
+    dialog.addComponent(textLabel);
+
+    var buttons:HBox = new HBox();
+    buttons.percentWidth = 100;
+    buttons.paddingTop = 16;
+    applyFont(buttons);
+    dialog.addComponent(buttons);
+
+    var yesBtn:Button = new Button();
+    yesBtn.text = confirmText;
+    yesBtn.width = 200;
+    yesBtn.horizontalAlign = 'center';
+    applyFont(yesBtn);
+    yesBtn.onClick = function(_:MouseEvent)
+    {
+      closeConfirm();
+      onConfirm();
+    };
+    buttons.addComponent(yesBtn);
+
+    var noBtn:Button = new Button();
+    noBtn.text = L10n.t('options.ui_取消_625fb2');
+    noBtn.width = 200;
+    noBtn.horizontalAlign = 'center';
+    applyFont(noBtn);
+    noBtn.onClick = function(_:MouseEvent)
+    {
+      closeConfirm();
+    };
+    buttons.addComponent(noBtn);
+
+    confirmOverlay = overlay;
+    root.addComponent(overlay);
+  }
+
+  function closeConfirm():Void
+  {
+    if (confirmOverlay != null)
+    {
+      root.removeComponent(confirmOverlay);
+      confirmOverlay = null;
+    }
+  }
+
+  // ========================================================================
+  // 字体与按键捕获
+  // ========================================================================
+  // HaxeUI 文本统一使用全局 UI 字体（Atlas.ttf，见 Paths.UI_FONT_*）。
+  // fontName 传【资产路径】：HaxeUI 的 AssetsImpl#getFontInternal 见路径就 Assets.getFont()
+  // 并取出真实族名（MiSans），一次走通；传族名则要求别处先注册过，时序一错就静默回退到
+  // 零 CJK 的默认字体，中文全变方块。详见 Paths.uiFontFamily()。
+  public static inline final UI_FONT_ASSET:String = Paths.UI_FONT_PATH;
+
+  function applyFont(component:Component):Void
+  {
+    // customStyle 是内联样式，优先级最高；组件首次 validate 前赋值即可生效。
+    component.customStyle.fontName = UI_FONT_ASSET;
+
+    // 所有按钮统一走扁平样式：主题按钮自带渐变、描边和阴影，是设置页里最"立体"的一类控件。
+    if (Std.isOfType(component, Button)) flattenButton(cast component);
+  }
+
+  /**
+   * 去掉按钮的渐变与描边。只在调用方没有指定底色时补一个中性灰，
+   * 这样强调色按钮（`makeFlatButton(..., true)`）保留自己的颜色与白字。
+   */
+  function flattenButton(button:Button):Void
+  {
+    var hasFill:Bool = (button.customStyle.backgroundColor != null);
+
+    if (!hasFill)
+    {
+      button.customStyle.backgroundColor = UI_RAISED;
+      button.color = UI_TEXT_BODY;
+    }
+
+    // 主题用 `background: A B vertical` 声明渐变，只改起始色会从新色渐变回主题色。
+    button.customStyle.backgroundColorEnd = button.customStyle.backgroundColor;
+    button.customStyle.borderSize = 0;
+    button.customStyle.borderRadius = 8;
+  }
+
+  /**
+   * 侧栏与页面各是一个 `FlatScroll`。滚轮按「鼠标所在的那一块」分派；没有滚轮时
+   * 交给列表自己判断按住拖动。两者都每帧重排一次（内部有变化检测，不会重复计算）。
+   */
+  function updateScrollInput():Void
+  {
+    if (sidebarScroll != null) sidebarScroll.refresh();
+    if (pageScroll != null) pageScroll.refresh();
+
+    var wheel:Int = FlxG.mouse.wheel;
+
+    // 指针统一走 `PointerUtil`：手机上 `FlxG.mouse` 可能收不到触摸（平台不一定做鼠标模拟），
+    // 直接读它就是「手指按住列表拖不动」。
+    final pointerX:Float = funkin.util.PointerUtil.x();
+    final pointerY:Float = funkin.util.PointerUtil.y();
+
+    if (wheel != 0)
+    {
+      if (sidebarScroll != null && sidebarScroll.hovering(pointerX, pointerY))
+      {
+        sidebarScroll.scrollBy(-wheel * 2);
+      }
+      else if (pageScroll != null && pageScroll.hovering(pointerX, pointerY))
+      {
+        pageScroll.scrollBy(-wheel * 3);
+      }
+      return;
+    }
+
+    if (sidebarScroll != null) sidebarScroll.handleInput(pointerX, pointerY, 0);
+    if (pageScroll != null) pageScroll.handleInput(pointerX, pointerY, 0);
+  }
+
+  override function update(elapsed:Float):Void
+  {
+    var wasLegacyModOptionsActive:Bool = legacyModOptionsActive;
+    if (wasLegacyModOptionsActive) bindLegacyModOptionPages();
+    super.update(elapsed);
+
+    updateMusicAndEasterEgg(elapsed);
+
+    // mod 脚本在 STATE_CHANGE_END 才注入 optionsCodex（晚于本 state 的 create()），
+    // 所以要每帧做一次增量检查。
+    if (!wasLegacyModOptionsActive) syncModPages();
+
+    if (wasLegacyModOptionsActive)
+    {
+      if (legacyModOptionsActive && FlxG.keys.justPressed.ESCAPE) closeLegacyModOptions();
+      return;
+    }
+
+    // ---- 键位绑定捕获态 ----
+    if (pendingBind != null)
+    {
+      var gamepad = FlxG.gamepads.firstActive;
+      var key:FlxKey = FlxG.keys.firstJustReleased();
+      var button:FlxGamepadInputID = gamepad != null ? gamepad.firstJustReleasedID() : FlxGamepadInputID.NONE;
+
+      if (key != FlxKey.NONE || button != FlxGamepadInputID.NONE)
+      {
+        var isEscape:Bool = FlxG.keys.justReleased.ESCAPE;
+        var isBack:Bool = gamepad != null && gamepad.justReleased.BACK;
+        var isBackspace:Bool = FlxG.keys.justReleased.BACKSPACE;
+
+        if (isEscape || (isBack && !isBackspace))
+        {
+          cancelBind();
+        }
+        else if (isBackspace || (isBack && isBackspace))
+        {
+          onInputSelect(pendingBind.row, pendingBind.col, -1);
+        }
+        else if (gamepad == null && key != FlxKey.NONE && key != pendingBind.keyUsedToEnter)
+        {
+          onInputSelect(pendingBind.row, pendingBind.col, key);
+        }
+        else if (gamepad != null && button != FlxGamepadInputID.BACK && button != FlxGamepadInputID.NONE)
+        {
+          onInputSelect(pendingBind.row, pendingBind.col, button);
+        }
+      }
+    }
+
+    // actionPrevented 提示用 ESC 关闭。
+    if (actionPrevented && FlxG.keys.justPressed.ESCAPE)
+    {
+      actionPrevented = false;
+      cancelBind();
+    }
+
+    // ---- HaxeUI 键盘导航（haxeui-flixel 后端没有方向键焦点导航，这里补上） ----
+    if (pendingBind == null && confirmOverlay == null)
+    {
+      handleHaxeUINavigation();
+    }
+
+    // ---- 滚动：鼠标落在哪个列表上就滚哪个 ----
+    if (confirmOverlay == null) updateScrollInput();
+
+    // ---- ESC 返回主菜单（无捕获、无对话框时） ----
+    if (pendingBind == null && confirmOverlay == null && FlxG.keys.justPressed.ESCAPE)
+    {
+      exitToMainMenu();
+    }
+  }
+
+  /**
+   * 键盘导航：↑/↓ 在可聚焦控件间移动焦点，ENTER 激活（按钮/复选框），
+   * ←/→ 调整滑块值。焦点遍历用 HaxeUI 内建的 FocusManager（它按
+   * componentTabIndex 遍历 allowFocus 且未禁用的组件，隐藏页面自动排除）。
+   */
+  function handleHaxeUINavigation():Void
+  {
+    var focusManager:haxe.ui.focus.FocusManager = haxe.ui.focus.FocusManager.instance;
+
+    if (FlxG.keys.justPressed.UP)
+    {
+      focusManager.focusPrev();
+    }
+    else if (FlxG.keys.justPressed.DOWN)
+    {
+      focusManager.focusNext();
+    }
+    else if (FlxG.keys.justPressed.ENTER)
+    {
+      var focused:Component = cast focusManager.focus;
+      if (focused != null)
+      {
+        if (Std.isOfType(focused, Button))
+        {
+          focused.dispatch(new MouseEvent(MouseEvent.CLICK));
+        }
+        else if (Std.isOfType(focused, CheckBox))
+        {
+          var checkBox:CheckBox = cast focused;
+          checkBox.selected = !checkBox.selected; // onChange 自动触发 setter
+        }
+      }
+    }
+    else if (FlxG.keys.justPressed.LEFT || FlxG.keys.justPressed.RIGHT)
+    {
+      var dir:Int = FlxG.keys.justPressed.LEFT ? -1 : 1;
+      var focused:Component = cast focusManager.focus;
+      if (focused != null && Std.isOfType(focused, Slider))
+      {
+        var slider:Slider = cast focused;
+        var step:Float = slider.step > 0 ? slider.step : 1;
+        slider.pos = FlxMath.bound(slider.pos + dir * step, slider.min, slider.max);
+      }
+    }
+  }
+}
+
+/**
+ * 键位页的一行：一个操作 + 两列键位（键盘 / 手柄各两列）。
+ */
+typedef ControlRow =
+{
+  control:Control,
+  name:String,
+  buttons:Array<Button>,
+  inputs:Array<Int>,
+  groups:Array<Int>
+}
+
+/**
+ * 页面名称（保留旧版枚举；OffsetMenu/ColorsMenu/ModMenu 仍以它作为 Page 泛型参数）。
+ */
+enum abstract OptionsMenuPageName(String) to Page.PageName
+{
+  var Options = "options";
+  var Controls = "controls";
+  var Colors = "colors";
+  var Mods = "mods";
+  var PreferencesPage = "preferences";
+  var Offsets = "offsets";
+  var SaveData = "saveData";
+}
+
+/**
+ * 旧版设置主菜单页（兼容层）：mod 脚本通过 `optionsCodex.pages.get('options')` 往
+ * 这里 createItem 添加入口。不加入显示列表，因此不做相机跟随、不响应输入。
+ */
+class OptionsMenu extends Page<OptionsMenuPageName>
+{
+  var items:TextMenuList;
+
+  /**
+   * Camera focus point
+   */
+  var camFocusPoint:FlxObject;
+
+  public function new()
+  {
+    super();
+    add(items = new TextMenuList());
+
+    createItem("PREFERENCES", function() codex.switchPage(PreferencesPage));
+    createItem("CONTROLS", function() codex.switchPage(Controls));
+    #if FEATURE_LAG_ADJUSTMENT
+    createItem("LAG ADJUSTMENT", function()
+    {
+      FlxG.sound.music.fadeOut(0.5, 0, function(tw)
+      {
+        FunkinSound.playMusic('offsetsLoop', {
+          startingVolume: 0,
+          overrideExisting: true,
+          restartTrack: true,
+          loop: true
+        });
+        OptionsState.instance.drumsBG.play(true);
+        FlxG.sound.music.fadeIn(1, 1);
+      });
+
+      codex.switchPage(Offsets);
+    });
+    #end
+
+    // Create an object for the camera to track.
+    camFocusPoint = new FlxObject(0, 0, 140, 70);
+    add(camFocusPoint);
+
+    // 自定义选项入口显示此页时使用，不单独注册相机。
+
+    // Move the camera when the menu is scrolled.
+    items.onChange.add(onMenuChange);
+
+    onMenuChange(items.members[0]);
+
+    items.selectItem(OptionsState.rememberedSelectedIndex);
+  }
+
+  function onMenuChange(selected:TextMenuItem):Void
+  {
+    camFocusPoint.y = selected.y;
+  }
+
+  function createItem(name:String, callback:Void->Void, fireInstantly = false):TextMenuItem
+  {
+    var item = items.createItem(0, 100 + items.length * 100, name, BOLD, callback);
+    item.fireInstantly = fireInstantly;
+    item.screenCenter(X);
+    return item;
+  }
+
+  /**
+   * 旧版 TextMenuList 的重新排布入口。
+   *
+   * mod 脚本在 `options` 页插入自己的入口后通常按上游写法调用
+   * `ReflectUtil.callMethod(options, 'repositionItems', [])` 让菜单重新堆叠。本页的
+   * `createItem` 会在创建/插入时按 `items.length` 直接给出 y 坐标，所以这里只需要保证
+   * 方法存在（缺失时脚本会抛错并中止后续选项注册），再顺手把现有项对齐一遍。
+   */
+  public function repositionItems():Void
+  {
+    if (items == null) return;
+
+    for (i in 0...items.length)
+    {
+      var item:Null<TextMenuItem> = items.members[i];
+      if (item == null) continue;
+      item.y = 100 + i * 100;
+      item.screenCenter(X);
+    }
+
+    if (camFocusPoint != null && items.selectedIndex >= 0 && items.selectedIndex < items.length)
+    {
+      camFocusPoint.y = items.members[items.selectedIndex].y;
+    }
+  }
+
+  override function update(elapsed:Float):Void
+  {
+    if ((FlxG.sound.music?.volume ?? 1.0) < 0.8)
+    {
+      FlxG.sound.music.volume += 0.5 * elapsed;
+    }
+    super.update(elapsed);
+  }
+
+  override function set_enabled(value:Bool):Bool
+  {
+    items.enabled = value;
+    return super.set_enabled(value);
+  }
+
+  /**
+   * True if this page has multiple options, excluding the exit option.
+   * If false, there's no reason to ever show this page.
+   */
+  public function hasMultipleOptions():Bool
+  {
+    return items.length > 2;
+  }
+}

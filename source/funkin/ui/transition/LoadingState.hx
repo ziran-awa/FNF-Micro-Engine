@@ -1,0 +1,768 @@
+package funkin.ui.transition;
+
+import funkin.data.notestyle.NoteStyleRegistry;
+import flixel.FlxSprite;
+import flixel.math.FlxMath;
+import flixel.tweens.FlxEase;
+import flixel.tweens.FlxTween;
+import flixel.util.FlxTimer;
+import flixel.util.typeLimit.NextState;
+import funkin.graphics.FunkinSprite;
+import funkin.graphics.shaders.ScreenWipeShader;
+import funkin.play.PlayState;
+import funkin.play.PlayStatePlaylist;
+import funkin.play.song.Song.SongDifficulty;
+import funkin.play.stage.Stage;
+import haxe.io.Path;
+import lime.app.Future;
+import lime.app.Promise;
+import lime.utils.AssetLibrary;
+import lime.utils.AssetManifest;
+import lime.utils.Assets as LimeAssets;
+import openfl.filters.ShaderFilter;
+import openfl.utils.Assets as OpenFLAssets;
+
+@:nullSafety
+class LoadingState extends MusicBeatSubState
+{
+  inline static var MIN_TIME = 1.0;
+
+  /**
+   * 加载完成 → `PlayState` 这一跳的帘幕时长。
+   *
+   * 比别处短：玩家已经在这张加载页上等了 1.5 秒，收尾再拖 0.3 秒以上就会觉得"又卡了一下"。
+   * 帘幕在这条链上的作用不是好看，而是把 `PlayState.create()`（加载舞台、建角色、实例化
+   * 整张谱面的音符）那几百毫秒的同步卡顿**藏进遮住的画面**——原来这段是硬切，
+   * 玩家看到的是"加载页 → 黑屏闪一下 → 游戏"。
+   */
+  inline static var SWITCH_COVER_DURATION:Float = 0.2;
+
+  var asSubState:Bool = false;
+
+  var target:NextState;
+  var playParams:Null<PlayStateParams>;
+  var stopMusic:Bool = false;
+  var callbacks:Null<MultiCallback>;
+  var danceLeft:Bool = false;
+
+  /**
+   * 伴奏加载失败时记下它的符号名（null = 伴奏没问题）。
+   *
+   * 伴奏缺失不能硬进 PlayState：`FunkinSound.playMusic` 会在 `Assets.getSound` 里
+   * 踩同一个 lime 空引用，只是把崩溃点挪到了更后面。宁可退回选歌界面。
+   * 人声缺失则放行 —— 静音也能玩，不值得整首歌进不去。
+   */
+  var failedInstrumental:Null<String> = null;
+
+  var loadBar:FlxSprite;
+  var funkay:FlxSprite;
+
+  function new(target:NextState, stopMusic:Bool, ?playParams:PlayStateParams)
+  {
+    super();
+    this.target = target;
+    this.playParams = playParams;
+    this.stopMusic = stopMusic;
+
+    this.loadBar = new FunkinSprite(0, FlxG.height - 20).makeSolidColor(0, 10, 0xFFff16d2);
+    this.funkay = FunkinSprite.create('funkay');
+  }
+
+  override function create():Void
+  {
+    var bg:FunkinSprite = new FunkinSprite().makeSolidColor(FlxG.width, FlxG.height, 0xFFcaff4d);
+    add(bg);
+
+    funkay.setGraphicSize(0, FlxG.height);
+    funkay.updateHitbox();
+    add(funkay);
+    funkay.scrollFactor.set();
+    funkay.screenCenter();
+
+    add(loadBar);
+
+    initSongsManifest().onComplete(function(lib)
+    {
+      callbacks = new MultiCallback(onLoad);
+      var introComplete = callbacks.add('introComplete');
+
+      if (playParams != null)
+      {
+        // Load and cache the song's charts.
+        if (playParams.targetSong == null)
+        {
+          throw 'Invalid parameter: Target song should not be null';
+        }
+
+        playParams.targetSong.cacheCharts(true);
+
+        // Preload the song for the play state.
+        var difficulty:String = playParams.targetDifficulty ?? Constants.DEFAULT_DIFFICULTY;
+        var variation:String = playParams.targetVariation ?? Constants.DEFAULT_VARIATION;
+        var targetChart:Null<SongDifficulty> = playParams.targetSong.getDifficulty(difficulty, variation);
+
+        // ---- 兼容兜底：难度对不上就退，而不是直接抛死 ----
+        //
+        // Psych 模组的难度是「每首歌一份谱面」：某个周目可能只声明了 `easy`，也可能只导出了
+        // 一份 `-hard`。而 `currentDifficulty` 是跨歌记住的，存档里记的 `normal` 落到这类歌上
+        // 就是 null —— 老代码在这里 `throw`，玩家看到的是整首歌进不去（日志里是
+        // `Couldn't retrieve chart data for song "..." on difficulty "normal"`）。
+        //
+        // 按 NF 的 `Difficulty.getFilePath()` 思路逐级退：默认难度 → 这首歌实际有的第一个难度。
+        // 退完还拿不到才真的抛（那说明谱面本身就是坏的，报错才有意义）。
+        if (targetChart == null)
+        {
+          // 先在同一个 variation 里退，再退到 `default` variation：Psych/Codename 移植的谱面
+          // 有时只挂在 default 变体下，而选歌界面记的是另一个变体。
+          var wantedVariations:Array<String> = [variation];
+          if (!wantedVariations.contains(Constants.DEFAULT_VARIATION)) wantedVariations.push(Constants.DEFAULT_VARIATION);
+
+          var fallbacks:Array<String> = [Constants.DEFAULT_DIFFICULTY];
+          for (candidateVariation in wantedVariations)
+          {
+            for (candidate in playParams.targetSong.listDifficulties(candidateVariation))
+            {
+              if (!fallbacks.contains(candidate)) fallbacks.push(candidate);
+            }
+          }
+
+          for (candidate in fallbacks)
+          {
+            if (candidate == null || candidate.length == 0 || candidate == difficulty) continue;
+
+            for (candidateVariation in wantedVariations)
+            {
+              var retry:Null<SongDifficulty> = playParams.targetSong.getDifficulty(candidate, candidateVariation);
+              if (retry == null) continue;
+
+              trace('[LoadingState] 难度 "$difficulty"@$variation 不存在，改用 "$candidate"@$candidateVariation（歌=${playParams.targetSong.id}）');
+              difficulty = candidate;
+              variation = candidateVariation;
+              targetChart = retry;
+              // 必须写回参数：`PlayState` 用 `params.targetDifficulty` 决定记分/难度名，
+              // 只改本地变量会出现「能进歌，但结算记在旧难度上」。
+              playParams.targetDifficulty = candidate;
+              playParams.targetVariation = candidateVariation;
+              break;
+            }
+
+            if (targetChart != null) break;
+          }
+        }
+
+        if (targetChart == null)
+        {
+          throw 'Couldn\'t retrieve chart data for song "${playParams.targetSong.songName}" on difficulty "$difficulty" and variation "$variation"';
+        }
+        // 编辑器 playtest 会把已经解码好的音轨直接塞进 `FlxG.sound.music`（`overrideMusic`），
+        // `PlayState` 因此完全不会去碰 `songs` 库里的这两个符号。再预热一遍不只是白费时间 ——
+        // 它还会**再解码一份**几十 MB 的伴奏/人声进内存（编辑器本来就常驻着一份）。
+        // Psych 歌尤其明显：注册表里的 `songs/<id>/Inst` 并不存在，走的是磁盘兜底，
+        // 兜不住就变成 `failedInstrumental`，把 playtest 直接判死（见下面 `onLoad()`）。
+        final musicOverridden:Bool = playParams.overrideMusic == true;
+
+        if (!musicOverridden)
+        {
+          var instPath:String = targetChart.getInstPath(playParams.targetInstrumental);
+          var voicesPaths:Array<String> = targetChart.buildVoiceList();
+
+          checkLoadSong(instPath, true);
+          for (voicePath in voicesPaths)
+          {
+            checkLoadSong(voicePath);
+          }
+        }
+        else
+        {
+          trace('[LoadingState] 编辑器 playtest：音轨由 FlxG.sound.music 提供，跳过资源预热。');
+        }
+      }
+
+      checkLibrary('shared');
+      checkLibrary('videos');
+      checkLibrary(stageDirectory);
+      checkLibrary('tutorial');
+
+      // 缓存 note style（与直接切换分支保持一致）
+      if (playParams != null)
+      {
+        var songDiff = playParams.targetSong.getDifficulty(playParams.targetDifficulty, playParams.targetVariation);
+        if (songDiff != null)
+        {
+          var ns = NoteStyleRegistry.instance.fetchEntry(songDiff.noteStyle ?? '');
+          if (ns == null) ns = NoteStyleRegistry.instance.fetchDefault();
+          FunkinMemory.cacheNoteStyle(ns);
+        }
+      }
+
+      var fadeTime:Float = 0.5;
+      FlxG.camera.fade(FlxG.camera.bgColor, fadeTime, true);
+      new FlxTimer().start(fadeTime + MIN_TIME, function(_) introComplete());
+    });
+  }
+
+  /**
+   * 预加载一首歌的一条音轨。
+   *
+   * ⚠ **这里的加载会同步抛异常**，必须 try/catch。
+   *
+   * 触发条件：某个 mod 在 Polymod 里注册了音频符号、但对应的文件路径解析成空串。
+   * 于是 `LimeBackend.loadAudioBuffer` 走到 `AudioBuffer.loadFromFile("")`，再进
+   * lime 的 `HTTPRequest.load("")`；它的 onError 回调用 `errorResponse.responseData`，
+   * 而这时候 `errorResponse` 是 null（错误值本身为空），直接空引用：
+   *
+   * ```
+   * lime/net/HTTPRequest.hx#111   ← responseData = errorResponse.responseData
+   * lime/app/Future.hx#159        ← listener(error)  已是错误态，所以是【同步】回调
+   * lime/net/HTTPRequest.hx#109
+   * lime/media/AudioBuffer.hx#368
+   * polymod/backends/LimeBackend.hx#770
+   * ```
+   *
+   * 因为同步，`try/catch` 能兜住 —— 这是唯一在我们自己代码里修得掉的位置
+   * （不改 lime 的话）。兜不住的后果比崩溃更难看：`callbacks` 里这一项永远不会被释放，
+   * `MultiCallback` 永远等不齐，`onLoad` 不执行 —— 表现就是「点了没反应、之后全不能用」。
+   */
+  function checkLoadSong(path:String, isInstrumental:Bool = false):Void
+  {
+    if (path == null || path == '') return;
+
+    if (OpenFLAssets.cache.hasSound(path)) return;
+
+    var symbolPath:Null<String> = path.split(':').pop();
+    var songId:Null<String> = playParams?.targetSong?.id;
+    var fileName:Null<String> = symbolPath == null ? null : Path.withoutDirectory(symbolPath);
+
+    // **磁盘优先**，和 `Song.loadSongAudio` 完全一致的顺序 —— 预加载的和实际播放的
+    // 必须是同一个来源，否则等于白预热。
+    // 不能反过来用 `Assets.exists` 判断"符号能不能用"：它只查类型表，符号在表里就返回
+    // true，哪怕 Polymod 解析不出真实路径（`valentine` 就是这种情况）。
+    if (fileName != null && songId != null)
+    {
+      try
+      {
+        var safeSongId:String = songId;
+        var safeFileName:String = fileName;
+        var diskPath:Null<String> = Paths.psychSongAudioPath(safeSongId, safeFileName);
+        if (diskPath == null)
+        {
+          // 磁盘上也没有 → 只能走 asset 符号。这行是"为什么还是进不去"的第一线索。
+          trace('[LoadingState] 磁盘上找不到音轨（歌=$safeSongId 文件=$safeFileName），改用资源符号：$path');
+        }
+        if (diskPath != null)
+        {
+          // If the file on disk is not an audio container at all, feeding it to the
+          // decoder would crash natively (silent game exit). Skip the track instead of
+          // falling back to the asset path, which usually maps to the same bad file.
+          if (!Paths.isLikelyAudioFile(diskPath))
+          {
+            trace('[LoadingState] 磁盘音轨不是合法音频文件，跳过该音轨（歌=$safeSongId 文件=$safeFileName）：$diskPath');
+            return;
+          }
+          var sound:Null<openfl.media.Sound> = Paths.psychSongSound(safeSongId, safeFileName);
+          if (sound != null)
+          {
+            trace('[LoadingState] 直读 mod 音轨：$diskPath');
+            return;
+          }
+          trace('[LoadingState] 找到音轨文件但解码失败，改用资源加载：$diskPath');
+        }
+      }
+      catch (error:Dynamic)
+      {
+        // 目录扫描/解码抛异常时退回常规资源加载。
+        trace('[LoadingState] mod 音轨直读失败：$path (${Std.string(error)})');
+      }
+    }
+
+    var library = Assets.getLibrary('songs');
+    // @:privateAccess
+    // library.types.set(symbolPath, SOUND);
+    // @:privateAccess
+    // library.pathGroups.set(symbolPath, [library.__cacheBreak(symbolPath)]);
+
+    var callback = callbacks?.add('song:' + path);
+    // 任何一条路径都必须放行，否则加载页永远等不齐。
+    var release = function()
+    {
+      if (callback != null) callback();
+    };
+
+    try
+    {
+      var future = Assets.loadSound(path);
+      future.onComplete(function(_) release());
+      // 少了条音轨不该让整首歌都进不去：记一行日志，然后当作已加载。
+      // 这行日志就是定位「是哪个 mod 的哪个文件坏了」的唯一线索。
+      future.onError(function(error:Dynamic)
+      {
+        trace('[LoadingState] 音轨加载失败：$path (${Std.string(error)})');
+        if (isInstrumental) failedInstrumental = path;
+        release();
+      });
+    }
+    catch (error:Dynamic)
+    {
+      trace('[LoadingState] 音轨加载异常：$path (${Std.string(error)})');
+      if (isInstrumental) failedInstrumental = path;
+      release();
+    }
+  }
+
+  function checkLibrary(library:String):Void
+  {
+    if (Assets.getLibrary(library) != null) return;
+
+    @:privateAccess
+    if (!LimeAssets.libraryPaths.exists(library))
+    {
+      // 原版这里是 `throw`。在装了一堆 mod 的环境里，缺一个可选库（比如某 mod 自带
+      // 但没打包的库）会把整首歌彻底堵死，不值得 —— 记一行日志跳过。
+      trace('[LoadingState] 资源库不存在，已跳过：$library');
+      return;
+    }
+
+    var callback = callbacks?.add('library:' + library);
+    var release = function()
+    {
+      if (callback != null) callback();
+    };
+
+    try
+    {
+      var future = Assets.loadLibrary(library);
+      future.onComplete(function(_) release());
+      future.onError(function(error:Dynamic)
+      {
+        trace('[LoadingState] 资源库加载失败，已跳过：$library (${Std.string(error)})');
+        release();
+      });
+    }
+    catch (error:Dynamic)
+    {
+      trace('[LoadingState] 资源库加载异常，已跳过：$library (${Std.string(error)})');
+      release();
+    }
+  }
+
+  override function beatHit():Bool
+  {
+    // super.beatHit() returns false if a module cancelled the event.
+    if (!super.beatHit()) return false;
+
+    danceLeft = !danceLeft;
+
+    return true;
+  }
+
+  var targetShit:Float = 0;
+
+  override function update(elapsed:Float):Void
+  {
+    super.update(elapsed);
+
+    funkay.setGraphicSize(Std.int(FlxMath.lerp(FlxG.width * 0.88, funkay.width, 0.9)));
+    funkay.updateHitbox();
+    // funkay.updateHitbox();
+
+    if (controls.ACCEPT_P)
+    {
+      funkay.setGraphicSize(Std.int(funkay.width + 60));
+      funkay.updateHitbox();
+      // funkay.setGraphicSize(0, Std.int(funkay.height + 50));
+      // funkay.updateHitbox();
+      // funkay.screenCenter();
+    }
+
+    if (callbacks != null)
+    {
+      targetShit = FlxMath.remapToRange(callbacks.numRemaining / callbacks.length, 1, 0, 0, 1);
+
+      var lerpWidth:Int = Std.int(FlxMath.lerp(loadBar.width, FlxG.width * targetShit, 0.2));
+      // this if-check prevents the setGraphicSize function
+      // from setting the width of the loadBar to the height of the loadBar
+      // this is a behaviour that is implemented in the setGraphicSize function
+      // if the width parameter is equal to 0
+      if (lerpWidth > 0)
+      {
+        loadBar.setGraphicSize(lerpWidth, loadBar.height);
+        loadBar.updateHitbox();
+      }
+      FlxG.watch.addQuick('percentage?', callbacks.numRemaining / callbacks.length);
+    }
+  }
+
+  function onLoad():Void
+  {
+    // Stop the instrumental.
+    @:nullSafety(Off)
+    if (stopMusic && FlxG.sound.music != null)
+    {
+      FlxG.sound.music.destroy();
+      FlxG.sound.music = null;
+    }
+
+    // 伴奏都没加载出来就别进 PlayState 了：`FunkinSound.playMusic` 会在
+    // `Assets.getSound` 里踩同一处 lime 空引用（见 `checkLoadSong` 的注释），
+    // 结果只是把崩溃点从加载页挪到游玩页，用户看到的仍然是"卡住/崩了"。
+    // 直接退回选歌，并把是哪个文件缺了写进日志。
+    //
+    // **但 playtest 不算**：`overrideMusic` 的时候 `PlayState` 根本不读这个符号，
+    // 它用编辑器已经解码好的 `FlxG.sound.music`。这里再判死就等于「Psych 歌点了 Enter
+    // 什么都进不去」—— 注册表里 `songs/<id>/Inst` 对模组歌曲通常不存在，正是这条判死的
+    // 主要受害者。
+    if (failedInstrumental != null && playParams != null && playParams.overrideMusic != true)
+    {
+      trace('[LoadingState] 伴奏缺失，放弃进入歌曲：$failedInstrumental');
+      // 不带参数地回选歌界面：`rememberedCharacterId` 万一是个失效的角色 id，
+      // `FreeplayState` 构造会把它原样交给 `PlayerRegistry`，那就从"进不了歌"
+      // 变成"连选歌都进不去"了。
+      FlxG.switchState(() -> new funkin.ui.freeplay.FreeplayState());
+      return;
+    }
+
+    if (asSubState)
+    {
+      // ★ 这里原来写的是 `FlxG.state.openSubState(cast target)`，而 `target` 的类型是
+      // `NextState` —— `loadPlayState()` 传进来的实际是 `() -> PlayState` 这个**闭包**，
+      // 不是实例。`cast` 把编译器的类型检查绕过去了，所以一直能编译；运行期
+      // `openSubState()` 收到的是一个函数，子状态根本没打开 ——
+      // 表现就是「加载页一闪，又回到编辑器」。
+      //
+      // 先把 `NextState` 的三种形态（实例 / Class / `() -> FlxState`）统一解析成实例。
+      var resolved:Dynamic = target;
+
+      if (Reflect.isFunction(resolved))
+      {
+        resolved = resolved();
+      }
+      else if (Std.isOfType(resolved, Class))
+      {
+        resolved = Type.createInstance(cast resolved, []);
+      }
+
+      this.close();
+
+      if (resolved == null)
+      {
+        trace('[LoadingState] playtest 目标状态构造失败（playStateCtor 返回 null），留在编辑器。');
+        return;
+      }
+
+      // 判据必须是 `FlxBasic`，**不是** `openfl.display.DisplayObject`：
+      // flixel 自己管理渲染列表，`FlxState` / `FlxSubState` 都继承 `FlxBasic`，
+      // 和 OpenFL 的显示对象体系没有关系。写成 DisplayObject 会把正确的
+      // `funkin.play.PlayState` 判成「不是可显示对象」而直接 return。
+      if (!Std.isOfType(resolved, flixel.FlxBasic))
+      {
+        trace('[LoadingState] playtest 目标不是 Flixel 对象（实际类型 '
+          + Std.string(Type.getClass(resolved)) + '），留在编辑器。');
+        return;
+      }
+
+      trace('[LoadingState] playtest 打开子状态：' + Std.string(Type.getClass(resolved)));
+      FlxG.state.openSubState(cast resolved);
+    }
+    else
+    {
+      // 切换前清理缓存（与原直接切换分支保持一致）
+      FlxG.signals.preStateSwitch.addOnce(function()
+      {
+        funkin.FunkinMemory.clearFreeplay();
+        funkin.FunkinMemory.purgeCache(true);
+      });
+
+      // 帘幕盖满之后才 `switchState()`。原来这里是无条件硬切：加载页停在亮柠檬绿上，
+      // 下一帧直接变成 `PlayState` 的第一帧 —— 那几百毫秒的同步 `create()` 就裸露在
+      // 玩家眼前（表现是"点了之后画面僵一下"）。`coverState()` 把这一段遮住。
+      //
+      // **这里不能写 `skipNextTransIn = true`。** `PlayState` 继承的是 `MusicBeatSubState`
+      // → `FlxSubState` → `FlxState`，**没有** `FlxTransitionableState.transitionIn()`，
+      // 这个静态标记不会被它消费，只会一路漏给"下一个创建出来的 `MusicBeatState`"
+      // （退歌回主菜单时黑场淡入被莫名跳过）。主菜单那条链上写它是为了压掉目标 State 的
+      // 黑场，而这里的 `PlayState` 本来就没有黑场。
+      FlatWipe.coverState(SWITCH_COVER_DURATION, () ->
+      {
+        FlxG.switchState(target);
+      });
+    }
+  }
+
+  static function getSongPath():String
+  {
+    return Paths.inst(PlayState.instance?.currentSong.id ?? throw 'Cannot retrieve song path');
+  }
+
+  static var stageDirectory:String = "shared";
+
+  /**
+   * Starts the transition to a new `PlayState` to start a new song.
+   * First switches to the `LoadingState` if assets need to be loaded.
+   * @param params The parameters for the next `PlayState`.
+   * @param asSubState Whether to open as a substate rather than switching to the `PlayState`.
+   * @param shouldStopMusic Whether to stop the current music while loading.
+   */
+  public static function loadPlayState(params:PlayStateParams, shouldStopMusic = false, asSubState = false, ?onConstruct:PlayState->Void):Void
+  {
+    var daChart:Null<SongDifficulty> = params.targetSong?.getDifficulty(params.targetDifficulty ?? Constants.DEFAULT_DIFFICULTY,
+      params.targetVariation ?? Constants.DEFAULT_VARIATION);
+
+    var daStage:Null<Stage> = funkin.data.stage.StageRegistry.instance.fetchEntry(daChart?.stage ?? Constants.DEFAULT_STAGE);
+    stageDirectory = daStage?._data?.directory ?? "shared";
+    Paths.setCurrentLevel(stageDirectory);
+
+    if (funkin.ui.FullScreenScaleMode.instance != null) funkin.ui.FullScreenScaleMode.instance.onMeasurePostAwait();
+
+    var playStateCtor:() -> PlayState = function()
+    {
+      return new PlayState(params);
+    };
+
+    if (onConstruct != null)
+    {
+      playStateCtor = function()
+      {
+        var result = new PlayState(params);
+        onConstruct(result);
+        return result;
+      };
+    }
+
+    // 所有平台统一走 LoadingState（进歌时显示加载动画，资源已预加载时快速通过 MIN_TIME）
+    var loadStateCtor = function()
+    {
+      var result = new LoadingState(playStateCtor, shouldStopMusic, params);
+      @:privateAccess
+      result.asSubState = asSubState;
+      return result;
+    }
+    if (asSubState)
+    {
+      FlxG.state.openSubState(cast loadStateCtor());
+    }
+    else
+    {
+      FlxG.switchState(loadStateCtor);
+    }
+  }
+
+  #if NO_PRELOAD_ALL
+  static function isSoundLoaded(path:String):Bool
+  {
+    return OpenFLAssets.cache.hasSound(path);
+  }
+
+  static function isLibraryLoaded(library:String):Bool
+  {
+    return Assets.getLibrary(library) != null;
+  }
+  #else
+  static function preloadLevelAssets():Void
+  {
+    // TODO: This section is a hack! Redo this later when we have a proper asset caching system.
+    // FunkinSprite.preparePurgeCache();
+    // funkin.FunkinMemory.purgeSoundCache();
+
+    // List all image assets in the level's library.
+
+    // This is crude and I want to remove it when we have a proper asset caching system.
+    // TODO: Get rid of this junk!
+    // var library = PlayStatePlaylist.campaignId != null ? openfl.utils.Assets.getLibrary(PlayStatePlaylist.campaignId) : null;
+
+    // if (library == null) return; // We don't need to do anymore precaching.
+
+    // var assets = library.list(lime.utils.AssetType.IMAGE);
+    // trace('Got ${assets.length} assets: ${assets}');
+
+    // TODO: assets includes non-images! This is a bug with Polymod
+    // for (asset in assets)
+    // {
+    //   // Exclude items of the wrong type.
+    //   var path = '${PlayStatePlaylist.campaignId}:${asset}';
+    //   // TODO DUMB HACK DUMB HACK why doesn't filtering by AssetType.IMAGE above work
+    //   // I will fix this properly later I swear -eric
+    //   if (!path.endsWith('.png')) continue;
+
+    //   new Future<String>(function() {
+    //     FunkinSprite.cacheTexture(path);
+    //     // Another dumb hack: FlxAnimate fetches from OpenFL's BitmapData cache directly and skips the FlxGraphic cache.
+    //     // Since FlxGraphic tells OpenFL to not cache it, we have to do it manually.
+    //     if (path.endsWith('spritemap1.png'))
+    //     {
+    //       trace('Preloading FlxAnimate asset: ${path}');
+    //       openfl.Assets.getBitmapData(path, true);
+    //     }
+    //     return 'Done precaching ${path}';
+    //   }, true);
+
+    //   trace('Queued ${path} for precaching');
+    //   // FunkinSprite.cacheTexture(path);
+    // }
+
+    // FunkinSprite.cacheAllNoteStyleTextures(noteStyle) // This will replace the stuff above!
+    // FunkinSprite.cacheAllCharacterTextures(player)
+    // FunkinSprite.cacheAllCharacterTextures(girlfriend)
+    // FunkinSprite.cacheAllCharacterTextures(opponent)
+    // FunkinSprite.cacheAllStageTextures(stage)
+    // FunkinSprite.cacheAllSongTextures(stage)
+
+    // FunkinSprite.purgeCache();
+  }
+  #end
+
+  override function destroy():Void
+  {
+    super.destroy();
+
+    callbacks = null;
+  }
+
+  static function initSongsManifest():Future<AssetLibrary>
+  {
+    var id = 'songs';
+    var promise = new Promise<AssetLibrary>();
+
+    var library = LimeAssets.getLibrary(id);
+
+    if (library != null)
+    {
+      return Future.withValue(library);
+    }
+
+    var path = id;
+    var rootPath = null;
+
+    @:privateAccess
+    var libraryPaths = LimeAssets.libraryPaths;
+    if (libraryPaths.exists(id))
+    {
+      path = libraryPaths[id] ?? path;
+      rootPath = Path.directory(path);
+    }
+    else
+    {
+      if (path.endsWith('.bundle'))
+      {
+        rootPath = path;
+        path += '/library.json';
+      }
+      else
+      {
+        rootPath = Path.directory(path);
+      }
+      @:privateAccess
+      path = LimeAssets.__cacheBreak(path);
+    }
+
+    AssetManifest.loadFromFile(path, rootPath).onComplete(function(manifest)
+    {
+      if (manifest == null)
+      {
+        promise.error('Cannot parse asset manifest for library \'' + id + '\'');
+        return;
+      }
+
+      var library = AssetLibrary.fromManifest(manifest);
+
+      if (library == null)
+      {
+        promise.error('Cannot open library \'' + id + '\'');
+      }
+      else
+      {
+        @:privateAccess
+        LimeAssets.libraries.set(id, library);
+        library.onChange.add(LimeAssets.onChange.dispatch);
+        promise.completeWith(Future.withValue(library));
+      }
+    }).onError(function(_)
+    {
+        promise.error('There is no asset library with an ID of \'' + id + '\'');
+    });
+
+    return promise.future;
+  }
+
+  public static function transitionToState(state:NextState, stopMusic:Bool = false):Void
+  {
+    FlxG.switchState(() -> new LoadingState(state, stopMusic));
+  }
+}
+
+@:nullSafety
+class MultiCallback
+{
+  public var callback:Void->Void;
+  public var logId:Null<String>;
+  public var length(default, null) = 0;
+  public var numRemaining(default, null) = 0;
+
+  var unfired = new Map<String, Void->Void>();
+  var fired = new Array<String>();
+
+  public function new(callback:Void->Void, ?logId:String)
+  {
+    this.callback = callback;
+    this.logId = logId;
+  }
+
+  public function add(id = 'untitled'):Void->Void
+  {
+    id = '$length:$id';
+    length++;
+    numRemaining++;
+    var func:Void->Void = function()
+    {
+      if (unfired.exists(id))
+      {
+        unfired.remove(id);
+        fired.push(id);
+        numRemaining--;
+
+        if (logId != null) log('fired $id, $numRemaining remaining');
+
+        if (numRemaining == 0)
+        {
+          if (logId != null) log('all callbacks fired');
+          callback();
+        }
+      }
+      else
+        log('already fired $id');
+    }
+    unfired[id] = func;
+    return func;
+  }
+
+  inline function log(msg):Void
+  {
+    if (logId != null) trace('$logId: $msg');
+  }
+
+  public function getFired():Array<String> return fired.copy();
+
+  public function getUnfired():Array<Void->Void> return unfired.array();
+
+  /**
+   * Perform an FlxG.switchState with a nice transition
+   * @param state
+   * @param transitionTex
+   * @param time
+   */
+  public static function coolSwitchState(state:NextState, transitionTex:String = "shaderTransitionStuff/coolDots", time:Float = 2)
+  {
+    var screenShit:FunkinSprite = FunkinSprite.create('shaderTransitionStuff/coolDots');
+    var screenWipeShit:ScreenWipeShader = new ScreenWipeShader();
+
+    screenWipeShit.funnyShit.input = screenShit.pixels;
+    FlxTween.tween(screenWipeShit, {daAlphaShit: 1}, time, {
+      ease: FlxEase.quadInOut,
+      onComplete: function(twn)
+      {
+        screenShit.destroy();
+        FlxG.switchState(state);
+      }
+    });
+    FlxG.camera.filters = [new ShaderFilter(screenWipeShit)];
+  }
+}

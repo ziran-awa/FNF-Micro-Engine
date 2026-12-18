@@ -1,0 +1,55 @@
+.DS_STORE
+.haxelib/
+.vs/
+APIStuff.hx
+dump/
+temp/
+docs/temp/
+export/
+astc-textures/
+RECOVER_*.fla
+shitAudio/
+.build_time
+.swp
+
+# Exclude IntelliJ IDEA stuff
+.idea/
+*.iml
+
+# Mobile signing stuff
+.apple/
+.env
+*.keystore
+
+# Exclude JS stuff
+node_modules/
+package.json
+package-lock.json
+.aider*
+
+# AssetsMod 拆包备份（体积大，可随时用 assetsmod_build.py 重新生成）
+_assetsmod_backup/
+
+# 内容包迁移备份（清单 + 可选文件副本）
+_basegame_backup/
+
+# 参考引擎源码副本：只在本地对照用，不随仓库上传
+/source-nf/
+/source-p/
+/source-p073/
+/source-codename/
+/source-codename-engine/
+/source-online/
+/source-originFunkin/
+/novaflare/
+
+# 根目录下的临时调试产物（截图 / 构建日志 / 运行输出 / 一次性脚本）
+/_*
+
+# 运行时目录与构建缓存
+/obj/
+/logs/
+/mods/
+.trae/
+.workbuddy/
+.vscode/

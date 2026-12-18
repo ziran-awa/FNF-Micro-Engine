@@ -1,0 +1,12 @@
+{
+  "title": "Testing123",
+  "description": "用于调试构建的示例模组。",
+  "contributors": [
+    {
+      "name": "Micro Engine"
+    }
+  ],
+  "api_version": "0.8.0",
+  "mod_version": "1.0.0",
+  "license": "Apache-2.0"
+}
