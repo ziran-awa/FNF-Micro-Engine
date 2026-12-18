@@ -25,132 +25,104 @@ import openfl.geom.Matrix;
  *
  * 所有方法都是静态的，任何 `UIState`（包括 mod 注册的设置页）都能直接调用，不需要继承。
  */
-class FlatUI
+class FlatUI extends FlatTheme
 {
-  // ---- 配色：只有一档强调色 + 三档灰 ----
+  // 配色与主题状态都在 FlatTheme（本类继承它），这里只负责 HaxeUI 控件工厂。
   //
-  // 这些是 **运行期可变** 的：`setTheme()` 会在亮/暗两套调色板之间整体切换，所以必须是
-  // `var` 而不是 `inline final`。代价是它们不能出现在默认参数里（Haxe 要求默认值编译期
-  // 常量），所以下面那些带颜色默认值的方法都改成了「传 -1 表示用当前主题色」。
-  /// 强调色（选中行、滑块已走部分、主按钮）。Win11 深色高亮蓝。
-  public static var ACCENT:Int = 0x4CC2FF;
-  /// 强调色的低饱和版本，用于选中行底色。
-  public static var ACCENT_SOFT:Int = 0x26343D;
-  /// 整屏暗底（配合 backgroundOpacity 压住背景图）。
-  public static var BG:Int = 0x202020;
-  /// 页面大面板（Win11 卡片）。比行暗一档，行才会「浮」出来。
-  public static var PANEL:Int = 0x272727;
-  /// 单行 / 单卡的底色。**必须和 PANEL 拉开差距**，同色会让整页糊成一片。
-  public static var ROW:Int = 0x333333;
-  public static var ROW_HOVER:Int = 0x3E3E3E;
-  /// 比 ROW 更亮一档，用于按钮与图标底座。
-  public static var RAISED:Int = 0x3A3A3A;
-  public static var DIVIDER:Int = 0x404040;
-  public static var TRACK:Int = 0x3A3A3A;
-  public static var THUMB:Int = 0x8A8A8A;
+  // Haxe 的静态字段不能通过子类名访问，所以下面这些转发是「旧调用点 `FlatUI.ACCENT`
+  // 继续可用」的兼容层；真实值只有 FlatTheme 一份。
 
-  public static var TEXT:Int = 0xFFFFFF;
-  public static var TEXT_BODY:Int = 0xE6E6E6;
-  public static var TEXT_DIM:Int = 0xA0A0A0;
+  public static var ACCENT(get, set):Int;
 
-  /**
-   * 当前是不是暗色主题。
-   *
-   * 默认 `true`（本项目一直以来的观感），`setTheme(false)` 切到亮色。
-   */
-  public static var isDark(default, null):Bool = true;
+  static inline function get_ACCENT():Int return FlatTheme.ACCENT;
 
-  /**
-   * 主题版本号。每次 `setTheme()` 改变主题就 +1。
-   *
-   * 界面是在 `create()` 里一次性按当前配色搭出来的，切主题后旧界面上的颜色是**烤死**在
-   * `customStyle` 里的，光改静态变量不会自己变。调用方可以记住这个号，发现变了就重建
-   * （见 `OptionsState` 的主题行）。
-   */
-  public static var revision(default, null):Int = 0;
+  static inline function set_ACCENT(value:Int):Int return FlatTheme.ACCENT = value;
 
-  /**
-   * 把设置界面的强调色换成玩家自选的主题色。
-   *
-   * 与整套 `setTheme` 分开：主题切换时会顺带重写 ACCENT，所以调用顺序必须是
-   * 「先 setTheme、再 setAccent」。只改两个色值并推进 `revision`，控件重建由调用方负责。
-   */
-  public static function setAccent(value:Int):Void
-  {
-    if (value == ACCENT) return;
+  public static var ACCENT_SOFT(get, set):Int;
 
-    ACCENT = value;
-    // 柔和版：把主题色压暗一档，用于选中行背景等大块低对比场景。
-    ACCENT_SOFT = blend(ACCENT, isDark ? BG : PANEL, 0.72);
-    revision++;
-  }
+  static inline function get_ACCENT_SOFT():Int return FlatTheme.ACCENT_SOFT;
 
-  /**
-   * 把 `color` 朝 `base` 方向混合 `amount`（0..1），结果取整。
-   */
-  static function blend(color:Int, base:Int, amount:Float):Int
-  {
-    var r:Int = Std.int(((color >> 16) & 0xFF) * (1 - amount) + ((base >> 16) & 0xFF) * amount);
-    var g:Int = Std.int(((color >> 8) & 0xFF) * (1 - amount) + ((base >> 8) & 0xFF) * amount);
-    var b:Int = Std.int((color & 0xFF) * (1 - amount) + (base & 0xFF) * amount);
-    return (0xFF << 24) | (r << 16) | (g << 8) | b;
-  }
+  static inline function set_ACCENT_SOFT(value:Int):Int return FlatTheme.ACCENT_SOFT = value;
 
-  /**
-   * 切换整套配色。
-   *
-   * 亮色不是把暗色简单取反：白底上要压住对比度，正文用近黑（0x14…）而不是纯黑，行底色比
-   * 面板**深**一档（暗色主题里是**浅**一档），这样层次才反过来。
-   *
-   * 只改本类的静态字段，不碰任何已存在的控件 —— 重建由调用方负责（`revision` 就是给它的信号）。
-   */
-  public static function setTheme(dark:Bool):Void
-  {
-    if (dark == isDark && revision > 0) return;
+  public static var BG(get, set):Int;
 
-    isDark = dark;
-    revision++;
+  static inline function get_BG():Int return FlatTheme.BG;
 
-    if (dark)
-    {
-      // Win11 深色：窗口 #202020、卡片 #2B2B2B、悬停 #333333、描边 #3A3A3A，
-      // 强调色用深色主题的高亮蓝 #4CC2FF。
-      ACCENT = 0x4CC2FF;
-      ACCENT_SOFT = 0x26343D;
-      BG = 0x202020;
-      // 面板比行暗一档：行要能从面板上「浮」出来（同色会糊成一片）。
-      PANEL = 0x272727;
-      ROW = 0x333333;
-      ROW_HOVER = 0x3E3E3E;
-      RAISED = 0x3A3A3A;
-      DIVIDER = 0x404040;
-      TRACK = 0x3A3A3A;
-      THUMB = 0x8A8A8A;
+  static inline function set_BG(value:Int):Int return FlatTheme.BG = value;
 
-      TEXT = 0xFFFFFF;
-      TEXT_BODY = 0xE6E6E6;
-      TEXT_DIM = 0xA0A0A0;
-    }
-    else
-    {
-      // Win11 浅色：底 #F3F3F3、卡片 #FFFFFF、悬停 #F0F0F0、描边 #E5E5E5。
-      ACCENT = 0x0067C0;
-      ACCENT_SOFT = 0xE5F1FB;
-      BG = 0xF3F3F3;
-      PANEL = 0xFFFFFF;
-      // 行与卡片同色，靠 1px 分隔线区分（Win11 列表就是这样）。
-      ROW = 0xFFFFFF;
-      ROW_HOVER = 0xF0F0F0;
-      RAISED = 0xEBEBEB;
-      DIVIDER = 0xE5E5E5;
-      TRACK = 0xE5E5E5;
-      THUMB = 0x8A8A8A;
+  public static var PANEL(get, set):Int;
 
-      TEXT = 0x1B1B1B;
-      TEXT_BODY = 0x3B3B3B;
-      TEXT_DIM = 0x6E6E6E;
-    }
-  }
+  static inline function get_PANEL():Int return FlatTheme.PANEL;
+
+  static inline function set_PANEL(value:Int):Int return FlatTheme.PANEL = value;
+
+  public static var ROW(get, set):Int;
+
+  static inline function get_ROW():Int return FlatTheme.ROW;
+
+  static inline function set_ROW(value:Int):Int return FlatTheme.ROW = value;
+
+  public static var ROW_HOVER(get, set):Int;
+
+  static inline function get_ROW_HOVER():Int return FlatTheme.ROW_HOVER;
+
+  static inline function set_ROW_HOVER(value:Int):Int return FlatTheme.ROW_HOVER = value;
+
+  public static var RAISED(get, set):Int;
+
+  static inline function get_RAISED():Int return FlatTheme.RAISED;
+
+  static inline function set_RAISED(value:Int):Int return FlatTheme.RAISED = value;
+
+  public static var DIVIDER(get, set):Int;
+
+  static inline function get_DIVIDER():Int return FlatTheme.DIVIDER;
+
+  static inline function set_DIVIDER(value:Int):Int return FlatTheme.DIVIDER = value;
+
+  public static var TRACK(get, set):Int;
+
+  static inline function get_TRACK():Int return FlatTheme.TRACK;
+
+  static inline function set_TRACK(value:Int):Int return FlatTheme.TRACK = value;
+
+  public static var THUMB(get, set):Int;
+
+  static inline function get_THUMB():Int return FlatTheme.THUMB;
+
+  static inline function set_THUMB(value:Int):Int return FlatTheme.THUMB = value;
+
+  public static var TEXT(get, set):Int;
+
+  static inline function get_TEXT():Int return FlatTheme.TEXT;
+
+  static inline function set_TEXT(value:Int):Int return FlatTheme.TEXT = value;
+
+  public static var TEXT_BODY(get, set):Int;
+
+  static inline function get_TEXT_BODY():Int return FlatTheme.TEXT_BODY;
+
+  static inline function set_TEXT_BODY(value:Int):Int return FlatTheme.TEXT_BODY = value;
+
+  public static var TEXT_DIM(get, set):Int;
+
+  static inline function get_TEXT_DIM():Int return FlatTheme.TEXT_DIM;
+
+  static inline function set_TEXT_DIM(value:Int):Int return FlatTheme.TEXT_DIM = value;
+
+  public static var isDark(get, never):Bool;
+
+  static inline function get_isDark():Bool return FlatTheme.isDark;
+
+  public static var revision(get, never):Int;
+
+  static inline function get_revision():Int return FlatTheme.revision;
+
+  public static inline function setTheme(dark:Bool):Void FlatTheme.setTheme(dark);
+
+  public static inline function setAccent(value:Int):Void FlatTheme.setAccent(value);
+
+  static inline function orDefault(value:Int, fallback:Int):Int return FlatTheme.orDefault(value, fallback);
 
   /**
    * 把「设置里的主题」应用到两套 UI 上：
@@ -180,14 +152,6 @@ class FlatUI
 
     // 主题色在主题之后应用：`setTheme` 会按亮暗重写 ACCENT，后调的自选色才能压得住。
     setAccent(funkin.Preferences.accentColor);
-  }
-
-  /**
-   * 把 `-1`（"没指定"）解析成当前主题色。
-   */
-  static inline function orDefault(value:Int, fallback:Int):Int
-  {
-    return value >= 0 ? value : fallback;
   }
 
   // ---- 尺寸 ----

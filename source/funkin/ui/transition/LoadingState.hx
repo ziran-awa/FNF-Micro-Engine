@@ -3,6 +3,7 @@ package funkin.ui.transition;
 import funkin.data.notestyle.NoteStyleRegistry;
 import flixel.FlxSprite;
 import flixel.math.FlxMath;
+import flixel.text.FlxText;
 import flixel.tweens.FlxEase;
 import flixel.tweens.FlxTween;
 import flixel.util.FlxTimer;
@@ -13,6 +14,8 @@ import funkin.play.PlayState;
 import funkin.play.PlayStatePlaylist;
 import funkin.play.song.Song.SongDifficulty;
 import funkin.play.stage.Stage;
+import funkin.ui.flat.FlatTheme;
+import funkin.ui.freeplay.RoundRectArt;
 import haxe.io.Path;
 import lime.app.Future;
 import lime.app.Promise;
@@ -37,6 +40,15 @@ class LoadingState extends MusicBeatSubState
    */
   inline static var SWITCH_COVER_DURATION:Float = 0.2;
 
+  /// 底部进度条高度（novaflare 的 `barHeight`）。
+  static inline final BAR_HEIGHT:Int = 10;
+  /// 进度条前沿圆角滑块的宽度。
+  static inline final KNOB_W:Int = 35;
+  /// 右上角旋转图标的目标高度。
+  static inline final ICON_SIZE:Int = 48;
+  /// 加载完成后停留一小会儿再切走，让进度条真正走满。
+  static inline final COMPLETE_DELAY:Float = 0.1;
+
   var asSubState:Bool = false;
 
   var target:NextState;
@@ -54,8 +66,24 @@ class LoadingState extends MusicBeatSubState
    */
   var failedInstrumental:Null<String> = null;
 
-  var loadBar:FlxSprite;
-  var funkay:FlxSprite;
+  var loadIcon:Null<FlxSprite> = null;
+  var barTrack:Null<FlxSprite> = null;
+  var barFill:Null<FlxSprite> = null;
+  var barKnob:Null<FlxSprite> = null;
+  var percentText:Null<FlxText> = null;
+  var tagText:Null<FlxText> = null;
+
+  /// 目标进度（0..1），由已完成的加载项算出。
+  var intendedPercent:Float = 0;
+
+  /// 实际显示的进度，指数平滑逼近 `intendedPercent`（novaflare 的 `curPercent`）。
+  var curPercent(default, set):Float = 0;
+
+  /// 所有回调都完成了，正在等进度条走满。
+  var pendingComplete:Bool = false;
+
+  /// 是否已经触发过切场景，防止重复。
+  var completed:Bool = false;
 
   function new(target:NextState, stopMusic:Bool, ?playParams:PlayStateParams)
   {
@@ -63,23 +91,59 @@ class LoadingState extends MusicBeatSubState
     this.target = target;
     this.playParams = playParams;
     this.stopMusic = stopMusic;
-
-    this.loadBar = new FunkinSprite(0, FlxG.height - 20).makeSolidColor(0, 10, 0xFFff16d2);
-    this.funkay = FunkinSprite.create('funkay');
   }
 
   override function create():Void
   {
-    var bg:FunkinSprite = new FunkinSprite().makeSolidColor(FlxG.width, FlxG.height, 0xFFcaff4d);
+    // 整屏底色：沿用扁平 UI 的主题底色，和设置页/弹窗是同一套视觉语言。
+    var bg:FunkinSprite = new FunkinSprite().makeSolidColor(FlxG.width, FlxG.height, 0xFF000000 | (FlatTheme.BG & 0xFFFFFF));
+    bg.scrollFactor.set();
     add(bg);
 
-    funkay.setGraphicSize(0, FlxG.height);
-    funkay.updateHitbox();
-    add(funkay);
-    funkay.scrollFactor.set();
-    funkay.screenCenter();
+    // 右上角旋转图标（novaflare LoadingState 的 `loadIcon`）。
+    final icon:FlxSprite = FunkinSprite.create('funkay');
+    icon.antialiasing = true;
+    icon.setGraphicSize(0, ICON_SIZE);
+    icon.updateHitbox();
+    icon.scrollFactor.set();
+    icon.x = FlxG.width - icon.width - 14;
+    icon.y = 14;
+    add(icon);
+    loadIcon = icon;
 
-    add(loadBar);
+    // 底部进度条：半透明黑轨 + 白色进度 + 前沿圆角滑块。
+    final track:FunkinSprite = new FunkinSprite(0, FlxG.height - BAR_HEIGHT).makeSolidColor(FlxG.width, BAR_HEIGHT, 0xFF000000);
+    track.alpha = 0.4;
+    track.scrollFactor.set();
+    add(track);
+    barTrack = track;
+
+    final fill:FunkinSprite = new FunkinSprite(0, FlxG.height - BAR_HEIGHT).makeSolidColor(1, 1, 0xFFFFFFFF);
+    fill.scale.set(1, BAR_HEIGHT);
+    fill.alpha = 0.6;
+    fill.scrollFactor.set();
+    add(fill);
+    barFill = fill;
+
+    final knob:FlxSprite = new FlxSprite(0, FlxG.height - BAR_HEIGHT, RoundRectArt.getFill(KNOB_W, BAR_HEIGHT, Std.int(Math.ceil(BAR_HEIGHT / 2)), 0xFFFFFFFF));
+    knob.alpha = 0.9;
+    knob.scrollFactor.set();
+    add(knob);
+    barKnob = knob;
+
+    final percent:FlxText = makeLoadText(18, FlatTheme.TEXT, 'right');
+    percent.text = '0%';
+    percent.x = FlxG.width - percent.fieldWidth - 12;
+    percent.y = FlxG.height - percent.height - BAR_HEIGHT - 6;
+    add(percent);
+    percentText = percent;
+
+    final tag:FlxText = makeLoadText(16, FlatTheme.TEXT_DIM, 'left');
+    tag.text = randomTagLine();
+    tag.x = 12;
+    tag.y = FlxG.height - tag.height - BAR_HEIGHT - 6;
+    add(tag);
+    tagText = tag;
 
     initSongsManifest().onComplete(function(lib)
     {
@@ -355,44 +419,107 @@ class LoadingState extends MusicBeatSubState
     return true;
   }
 
-  var targetShit:Float = 0;
-
   override function update(elapsed:Float):Void
   {
     super.update(elapsed);
 
-    funkay.setGraphicSize(Std.int(FlxMath.lerp(FlxG.width * 0.88, funkay.width, 0.9)));
-    funkay.updateHitbox();
-    // funkay.updateHitbox();
+    // 图标匀速旋转（novaflare 每帧 +1.5°，这里按秒算）。
+    if (loadIcon != null) loadIcon.angle = (loadIcon.angle + 90 * elapsed) % 360;
 
-    if (controls.ACCEPT_P)
+    // 进度 = 已完成项 / 总项（`numRemaining` 会随着加载完成递减）。
+    if (callbacks != null && callbacks.length > 0)
     {
-      funkay.setGraphicSize(Std.int(funkay.width + 60));
-      funkay.updateHitbox();
-      // funkay.setGraphicSize(0, Std.int(funkay.height + 50));
-      // funkay.updateHitbox();
-      // funkay.screenCenter();
+      intendedPercent = 1 - callbacks.numRemaining / callbacks.length;
     }
 
-    if (callbacks != null)
+    // 指数平滑逼近目标值，避免进度条一跳一跳（novaflare 同款写法）。
+    if (curPercent != intendedPercent)
     {
-      targetShit = FlxMath.remapToRange(callbacks.numRemaining / callbacks.length, 1, 0, 0, 1);
-
-      var lerpWidth:Int = Std.int(FlxMath.lerp(loadBar.width, FlxG.width * targetShit, 0.2));
-      // this if-check prevents the setGraphicSize function
-      // from setting the width of the loadBar to the height of the loadBar
-      // this is a behaviour that is implemented in the setGraphicSize function
-      // if the width parameter is equal to 0
-      if (lerpWidth > 0)
-      {
-        loadBar.setGraphicSize(lerpWidth, loadBar.height);
-        loadBar.updateHitbox();
-      }
-      FlxG.watch.addQuick('percentage?', callbacks.numRemaining / callbacks.length);
+      if (Math.abs(curPercent - intendedPercent) < 0.005) curPercent = intendedPercent;
+      else curPercent = FlxMath.lerp(intendedPercent, curPercent, Math.exp(-elapsed * 15));
     }
   }
 
+  function set_curPercent(value:Float):Float
+  {
+    if (curPercent == value) return value;
+
+    curPercent = value;
+    updateBar();
+    return value;
+  }
+
+  /**
+   * 把 `curPercent` 画到底部进度条、滑块与百分比文字上。
+   */
+  function updateBar():Void
+  {
+    if (barFill == null) return;
+
+    barFill.scale.x = Math.max(1, FlxG.width * curPercent);
+    barFill.updateHitbox();
+
+    // 滑块贴着进度前沿走（novaflare 的 `button.x = width * percent - width * percent`）。
+    if (barKnob != null) barKnob.x = FlxG.width * curPercent - KNOB_W * curPercent;
+
+    if (percentText != null)
+    {
+      final percent:Float = Math.floor(curPercent * 10000) / 100;
+      if (percent % 1 == 0)
+        percentText.text = percent + '.00%';
+      else if ((percent * 10) % 1 == 0)
+        percentText.text = percent + '0%';
+      else
+        percentText.text = percent + '%';
+    }
+  }
+
+  function makeLoadText(size:Int, color:Int, align:String):FlxText
+  {
+    final text:FlxText = new FlxText(0, 0, 320, '', size);
+    text.font = Paths.UI_FONT_PATH;
+    // FlatUI 的色值只有 RGB，这里补上不透明 alpha。
+    text.color = 0xFF000000 | (color & 0xFFFFFF);
+    text.alignment = align;
+    text.scrollFactor.set();
+    return text;
+  }
+
+  /**
+   * 左下角那行随机小字（novaflare 的 JustSay / Tags）。
+   * 复用标题页的 `introText.txt`，读不到就留空。
+   */
+  static function randomTagLine():String
+  {
+    try
+    {
+      final raw:Null<String> = Assets.getText(Paths.txt('introText'));
+      if (raw != null)
+      {
+        final lines:Array<String> = raw.split('\n').map(line -> line.split('\r').join('').trim()).filter(line -> line.length > 0);
+        if (lines.length > 0) return 'Tags: ' + lines[FlxG.random.int(0, lines.length - 1)];
+      }
+    }
+    catch (e:Dynamic) {}
+
+    return '';
+  }
+
   function onLoad():Void
+  {
+    // 回调都结束了：让进度条走满，再停留一小会儿收尾（novaflare 在 100% 后等 0.1 秒）。
+    intendedPercent = 1;
+    pendingComplete = true;
+
+    FlxTimer.wait(COMPLETE_DELAY, function()
+    {
+      if (completed) return;
+      completed = true;
+      completeLoad();
+    });
+  }
+
+  function completeLoad():Void
   {
     // Stop the instrumental.
     @:nullSafety(Off)
@@ -686,6 +813,16 @@ class LoadingState extends MusicBeatSubState
   public static function transitionToState(state:NextState, stopMusic:Bool = false):Void
   {
     FlxG.switchState(() -> new LoadingState(state, stopMusic));
+  }
+
+  /**
+   * 通用「加载页 → 目标 State」切换（novaflare 的 `LoadingState.loadAndSwitchState`）。
+   *
+   * 与 {@link transitionToState} 等价，保留两个名字是为了方便脚本/旧代码迁移。
+   */
+  public static function loadAndSwitchState(target:NextState, stopMusic:Bool = false):Void
+  {
+    transitionToState(target, stopMusic);
   }
 }
 

@@ -242,7 +242,7 @@ class FlatDialog extends MusicBeatSubState
     var titleH:Float = 0;
     if (dialogTitle.length > 0)
     {
-      titleText = makeText(TITLE_SIZE, FlatUI.TEXT, contentWidth);
+      titleText = makeText(TITLE_SIZE, FlatTheme.TEXT, contentWidth);
       titleText.text = dialogTitle;
       titleH = titleText.height;
     }
@@ -250,7 +250,7 @@ class FlatDialog extends MusicBeatSubState
     var bodyH:Float = 0;
     if (dialogBody.length > 0)
     {
-      bodyText = makeText(BODY_SIZE, FlatUI.TEXT_DIM, contentWidth);
+      bodyText = makeText(BODY_SIZE, FlatTheme.TEXT_DIM, contentWidth);
       bodyText.wordWrap = true;
       bodyText.text = dialogBody;
       bodyH = bodyText.height;
@@ -292,7 +292,7 @@ class FlatDialog extends MusicBeatSubState
     dim.active = false;
     add(dim);
 
-    panel = new FlxSprite(panelX, panelY, RoundRectArt.getFill(panelW, panelH, RADIUS, opaque(FlatUI.PANEL)));
+    panel = new FlxSprite(panelX, panelY, RoundRectArt.getFill(panelW, panelH, RADIUS, opaque(FlatTheme.PANEL)));
     panel.scrollFactor.set(0, 0);
     panel.active = false;
     addRise(panel);
@@ -345,7 +345,7 @@ class FlatDialog extends MusicBeatSubState
 
     for (action in actions)
     {
-      final label:FlxText = makeText(BUTTON_TEXT_SIZE, FlatUI.TEXT, 0);
+      final label:FlxText = makeText(BUTTON_TEXT_SIZE, FlatTheme.TEXT, 0);
       label.text = action.label;
       labels.push(label);
       widths.push(Math.max(BUTTON_MIN_W, label.textField.textWidth + BUTTON_PAD * 2));
@@ -361,10 +361,10 @@ class FlatDialog extends MusicBeatSubState
       final action:FlatDialogAction = actions[index];
       final w:Float = widths[index];
 
-      final fill:Int = action.accent == true ? opaque(FlatUI.ACCENT) : opaque(FlatUI.RAISED);
+      final fill:Int = action.accent == true ? opaque(FlatTheme.ACCENT) : opaque(FlatTheme.RAISED);
       final hoverFill:Int = action.accent == true
-        ? opaque(mix(FlatUI.ACCENT, 0xFFFFFF, 0.14))
-        : opaque(FlatUI.ROW_HOVER);
+        ? opaque(mix(FlatTheme.ACCENT, 0xFFFFFF, 0.14))
+        : opaque(FlatTheme.ROW_HOVER);
 
       final base:FlxSprite = new FlxSprite(x, buttonY, RoundRectArt.getFill(Std.int(w), BUTTON_H, 9, fill));
       base.scrollFactor.set(0, 0);
@@ -378,7 +378,7 @@ class FlatDialog extends MusicBeatSubState
       addRise(hover);
 
       final label:FlxText = labels[index];
-      label.color = action.accent == true ? FlxColor.WHITE : FlatUI.TEXT_BODY;
+      label.color = action.accent == true ? FlxColor.WHITE : FlatTheme.TEXT_BODY;
       label.fieldWidth = w;
       label.alignment = 'center';
       label.y = buttonY + Math.round((BUTTON_H - label.height) * 0.5);
@@ -635,7 +635,7 @@ class FlatDialog extends MusicBeatSubState
 
   static function edgeColor():Int
   {
-    return FlatUI.isDark ? 0x24FFFFFF : 0x14000000;
+    return FlatTheme.isDark ? 0x24FFFFFF : 0x14000000;
   }
 
   /** 两色按比例混合（`ratio` = 0 取 a，1 取 b）。 */

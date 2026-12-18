@@ -8,7 +8,7 @@ import funkin.Paths;
 import funkin.Preferences;
 import funkin.audio.FunkinSound;
 import funkin.ui.flat.FlatDialog;
-import funkin.ui.flat.FlatUI;
+import funkin.ui.flat.FlatTheme;
 import funkin.util.HapticUtil;
 import funkin.util.TouchUtil;
 
@@ -85,7 +85,7 @@ class SongSettingsSubState extends FlatDialog
   {
     final rowY:Float = y;
 
-    final label:FlxText = makeText(16, FlatUI.TEXT);
+    final label:FlxText = makeText(16, FlatTheme.TEXT);
     label.text = '滚动速度';
     label.setPosition(x, rowY + 8);
     addRise(label);
@@ -99,21 +99,21 @@ class SongSettingsSubState extends FlatDialog
     minusText = makeStepLabel(cast minusBtn, '−');
 
     // 数值夹在两个按钮中间。
-    valueText = makeText(20, FlatUI.ACCENT);
+    valueText = makeText(20, FlatTheme.ACCENT);
     valueText.text = '×1.00';
     addRise(valueText);
     layoutValueText();
 
-    final note:FlxText = makeText(12, FlatUI.TEXT_DIM);
+    final note:FlxText = makeText(12, FlatTheme.TEXT_DIM);
     note.text = '只影响这一首歌，进游戏时乘在谱面速度上';
     note.setPosition(x, rowY + 46);
     addRise(note);
 
-    resetBtn = makePlate(RESET_W, RESET_H, 8, FlatDialog.opaque(FlatUI.RAISED));
+    resetBtn = makePlate(RESET_W, RESET_H, 8, FlatDialog.opaque(FlatTheme.RAISED));
     resetBtn.setPosition(x, rowY + CONTENT_H - RESET_H);
     addRise(resetBtn);
 
-    resetText = makeText(14, FlatUI.TEXT_BODY);
+    resetText = makeText(14, FlatTheme.TEXT_BODY);
     resetText.text = '恢复默认速度';
     addRise(resetText);
     resetText.x = resetBtn.x + (RESET_W - measureText(resetText)) * 0.5;
@@ -124,7 +124,7 @@ class SongSettingsSubState extends FlatDialog
 
   function makeStepButton(x:Float, y:Float):FlxSprite
   {
-    final btn:FlxSprite = makePlate(STEP_BUTTON_SIZE, STEP_BUTTON_SIZE, 8, FlatDialog.opaque(FlatUI.RAISED));
+    final btn:FlxSprite = makePlate(STEP_BUTTON_SIZE, STEP_BUTTON_SIZE, 8, FlatDialog.opaque(FlatTheme.RAISED));
     btn.setPosition(x, y);
     addRise(btn);
     return btn;
@@ -132,7 +132,7 @@ class SongSettingsSubState extends FlatDialog
 
   function makeStepLabel(btn:FlxSprite, glyph:String):FlxText
   {
-    final txt:FlxText = makeText(18, FlatUI.TEXT);
+    final txt:FlxText = makeText(18, FlatTheme.TEXT);
     txt.text = glyph;
     addRise(txt);
 
@@ -169,8 +169,8 @@ class SongSettingsSubState extends FlatDialog
     final canDown:Bool = value > Preferences.NOTE_SPEED_MIN + 0.001;
     final canUp:Bool = value < Preferences.NOTE_SPEED_MAX - 0.001;
 
-    if (minusText != null) minusText.color = canDown ? FlatUI.TEXT : FlatUI.TEXT_DIM;
-    if (plusText != null) plusText.color = canUp ? FlatUI.TEXT : FlatUI.TEXT_DIM;
+    if (minusText != null) minusText.color = canDown ? FlatTheme.TEXT : FlatTheme.TEXT_DIM;
+    if (plusText != null) plusText.color = canUp ? FlatTheme.TEXT : FlatTheme.TEXT_DIM;
 
     // 到顶/到底时把按钮压暗一档，比换底图省事（底图是缓存位图，换色等于再画一张）。
     minusBtn.alpha = canDown ? 1.0 : 0.45;
@@ -178,7 +178,7 @@ class SongSettingsSubState extends FlatDialog
 
     final isDefault:Bool = Math.abs(value - 1.0) < 0.0001;
     resetBtn.alpha = isDefault ? 0.45 : 1.0;
-    if (resetText != null) resetText.color = isDefault ? FlatUI.TEXT_DIM : FlatUI.TEXT_BODY;
+    if (resetText != null) resetText.color = isDefault ? FlatTheme.TEXT_DIM : FlatTheme.TEXT_BODY;
   }
 
   function layoutValueText():Void

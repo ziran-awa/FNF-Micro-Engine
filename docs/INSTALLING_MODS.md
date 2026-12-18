@@ -1,32 +1,32 @@
-# HTML5/Web
-1. Nope
+# HTML5 / Web
+1. 不支持
 
 # Windows
-1. Start the game at least once. This will create a `mods` folder if it doesn't already exist, alongside the executable.
-2. Extract the mod you downloaded from its ZIP file, and place the mod folder into the game's `mods` folder.
-3. Restart the game. The game should detect the mod and start with it.
+1. 先启动一次游戏。如果还没有 `mods` 文件夹，它会在可执行文件旁边自动创建。
+2. 把下载的模组从 ZIP 里解压出来，把模组文件夹放进游戏的 `mods` 文件夹。
+3. 重启游戏。游戏应该能识别到该模组并带着它启动。
 
 # Linux
-1. Start the game at least once. This will create a `mods` folder if it doesn't already exist, alongside the executable.
-2. Extract the mod you downloaded from its ZIP file, and place the mod folder into the game's `mods` folder.
-3. Restart the game. The game should detect the mod and start with it.
+1. 先启动一次游戏。如果还没有 `mods` 文件夹，它会在可执行文件旁边自动创建。
+2. 把下载的模组从 ZIP 里解压出来，把模组文件夹放进游戏的 `mods` 文件夹。
+3. 重启游戏。游戏应该能识别到该模组并带着它启动。
 
 # MacOS
-1. Start the game at least once. This will create a `mods` folder if it doesn't already exist in the game's system files.
-2. Right click `Funkin.app` and select `Show Package Contents`.
-3. Navigate to `Contents/Resources/mods`.
-4. Extract the mod you downloaded from its ZIP file, and place the mod folder into the game's `mods` folder.
-5. Restart the game. The game should detect the mod and start with it.
+1. 先启动一次游戏。如果还没有 `mods` 文件夹，它会在游戏的系统文件里自动创建。
+2. 右键点击 `Funkin.app`，选择 `Show Package Contents`（显示包内容）。
+3. 进入 `Contents/Resources/mods`。
+4. 把下载的模组从 ZIP 里解压出来，把模组文件夹放进游戏的 `mods` 文件夹。
+5. 重启游戏。游戏应该能识别到该模组并带着它启动。
 
 # Android
-1. Start the game at least once. This will create a `mods` folder deep in your system files.
-2. Get an Android file browser that lets you view the app data files, or use Android Studio and open up the Device Explorer.
-3. Locate the `/sdcard/Android/obb/me.funkin.fnf/mods` folder.
-4. Extract the mod you downloaded from its ZIP file, and place the mod folder into the game's `mods` folder.
-5. Restart the game (you may have to [force close](https://support.google.com/android/answer/9079646?hl=en) the app first). The game should detect the mod and start with it.
+1. 先启动一次游戏。`mods` 文件夹会在系统文件深处自动创建。
+2. 装一个能浏览应用数据文件的 Android 文件管理器，或者用 Android Studio 打开 Device Explorer。
+3. 找到 `/sdcard/Android/obb/me.funkin.fnf/mods` 文件夹。
+4. 把下载的模组从 ZIP 里解压出来，把模组文件夹放进游戏的 `mods` 文件夹。
+5. 重启游戏（可能需要先[强行停止](https://support.google.com/android/answer/9079646?hl=en)应用）。游戏应该能识别到该模组并带着它启动。
 
 # iOS
-1. Start the game at least once. This will create a `mods` folder in your system files.
-2. Open the Files app, and navigate to `On My iPhone` -> `Friday Night Funkin` -> `mods`.
-3. Extract the mod you downloaded from its ZIP file, and place the mod folder into the game's `mods` folder.
-4. Restart the game (you may have to [force close](https://support.apple.com/en-us/109359) the app first). The game should detect the mod and start with it.
+1. 先启动一次游戏。`mods` 文件夹会在系统文件里自动创建。
+2. 打开「文件」App，进入 `On My iPhone` -> `Friday Night Funkin` -> `mods`。
+3. 把下载的模组从 ZIP 里解压出来，把模组文件夹放进游戏的 `mods` 文件夹。
+4. 重启游戏（可能需要先[强行停止](https://support.apple.com/en-us/109359)应用）。游戏应该能识别到该模组并带着它启动。

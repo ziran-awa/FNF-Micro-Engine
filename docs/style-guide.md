@@ -1,26 +1,26 @@
-# Funkin' Repo Code Style Guide
+# Funkin' 仓库代码风格指南
 
-This short document is designed to give a run-down on how code should be formatted to maintain a consistent style throughout, making the repo easier to maintain.
+这份简短的文档说明代码应该怎么排版，以保证全仓库风格一致、更容易维护。
 
-## Notes on IDEs and Extensions
+## 关于 IDE 与扩展
 
-The Visual Studio Code IDE is highly recommended, as this repo contains various configurations that work with VSCode extensions to automatically style certain things for you.
+强烈推荐使用 Visual Studio Code，因为本仓库内置了多种配置，能配合 VSCode 扩展自动处理一部分格式化。
 
-VSCode is also the only IDE that has any good tools for Haxe so yeah.
+另外，VSCode 也是唯一在 Haxe 上还有像样工具的 IDE，所以就是这样。
 
-## Whitespace and Indentation
+## 空白与缩进
 
-The Haxe extension of VSCode will use the repo's `hxformat.json` to tell VSCode how to format the code files of the repo. Enabling VSCode's "Format on Save" feature is recommended.
+VSCode 的 Haxe 扩展会读取仓库里的 `hxformat.json`，据此格式化仓库的代码文件。建议开启 VSCode 的「保存时格式化」。
 
-## Variable and Function Names
+## 变量与函数命名
 
-It is recommended to name variables and functions with descriptive titles, in lowerCamelCase. There is no penalty for giving a variable a longer name as long as it isn't excessive.
+建议给变量与函数起描述性的名字，使用 lowerCamelCase。名字长一些没有惩罚，只要别过度。
 
-## Code Comments
+## 代码注释
 
-The CodeDox extension for VSCode provides extensive support for JavaDoc-style code comments, and these should be used for public functions wherever possible to ensure the usage of each function is clear.
+VSCode 的 CodeDox 扩展对 JavaDoc 风格的注释有完整支持，公共函数应当尽量写上，以便使用者清楚每个函数怎么用。
 
-Example:
+示例：
 ```
 /**
  * Finds the largest deviation from the desired time inside this VoicesGroup.
@@ -32,19 +32,19 @@ Example:
 public function checkSyncError(?targetTime:Float):Float
 ```
 
-## Commenting Unused Code
+## 注释掉不用的代码
 
-Do not comment out sections of code that are unused. Keep these snippets elsewhere or remove them. Older chunks of code can be retrieved by referring to the older Git commits, and having large chunks of commented code makes files longer and more confusing to navigate.
+不要把不用的代码段注释掉留在文件里。这类片段请放到别处或直接删掉。旧代码可以从旧的 Git 提交里取回；留着大段被注释的代码只会让文件变长、更难阅读。
 
-## License Headers
+## 许可头
 
-Do not include headers specifying code license on individual files in the repo, since the main `LICENSE.md` file covers all of them.
+不要在仓库的单个文件里写代码许可头，根目录的 `LICENSE.md` 已经覆盖了全部文件。
 
-## Imports
+## import
 
-Imports should be placed in a single group, in alphabetical order, at the top of the code file. The exception is conditional imports (using compile defines), which should be placed at the end of the list (and sorted alphabetically where possible).
+import 应放在代码文件顶部，合并成一组，按字母序排列。条件 import（使用编译开关）例外，放在列表末尾（并尽量按字母序排列）。
 
-Example:
+示例：
 ```
 import haxe.format.JsonParser;
 import openfl.Assets;
@@ -56,10 +56,10 @@ import sys.io.File;
 #end
 ```
 
-## Argument Formatting
+## 参数写法
 
-[Optional arguments](https://haxe.org/manual/types-function-optional-arguments.html) and [default arguments](https://haxe.org/manual/types-function-default-values.html) should be mutually exclusive and not used together!
+[可选参数](https://haxe.org/manual/types-function-optional-arguments.html)与[默认值参数](https://haxe.org/manual/types-function-default-values.html)应当互斥，**不要**混用！
 
-For example, `myFunction(?input:Int)` should be used if you want the argument to be a `Null<Int>` whose value is `null` if no value is passed, and `myFunction(input:Int = 0)` should be used if you want the argument to be an `Int`, whose value is `0` if no value is passed.
+例如：如果你希望参数类型是 `Null<Int>`、不传值时值为 `null`，就用 `myFunction(?input:Int)`；如果你希望参数类型是 `Int`、不传值时值为 `0`，就用 `myFunction(input:Int = 0)`。
 
-Using both at the same time is considered valid by Haxe, but `myFunction(?input:Int = 0)` results in a `Null<Int>` whose value defaults to 0 anyway, so it's never null, but it's annotated as nullable! The biggest consequence of this is that it makes null safety more annoying.
+两者同时写在 Haxe 里是合法的，但 `myFunction(?input:Int = 0)` 得到的是默认值为 0 的 `Null<Int>`——它永远不会是 null，却被标注成可空！最直接的后果就是让空安全变得更烦。

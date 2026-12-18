@@ -10,7 +10,7 @@ import flixel.FlxSubState;
 import flixel.tweens.FlxEase;
 import flixel.util.FlxColor;
 import funkin.Preferences;
-import funkin.ui.flat.FlatUI;
+import funkin.ui.flat.FlatTheme;
 import openfl.display.Shape;
 import openfl.display.Sprite;
 import openfl.display.Stage;
@@ -690,12 +690,12 @@ class FlatWipe
   /** 主板：比纯黑亮一档，暗色主题下像一块深色玻璃板，亮色主题下当作不透明的浅板。 */
   static function plateColor():Int
   {
-    return FlatUI.isDark ? mix(FlatUI.BG, FlatUI.PANEL, 0.6) : FlatUI.BG;
+    return FlatTheme.isDark ? mix(FlatTheme.BG, FlatTheme.PANEL, 0.6) : FlatTheme.BG;
   }
 
   static function accentColor():Int
   {
-    return FlatUI.ACCENT;
+    return FlatTheme.ACCENT;
   }
 
   /** 逐通道线性插值。`FlatUI` 的值不含 alpha，这里也不处理 alpha。 */

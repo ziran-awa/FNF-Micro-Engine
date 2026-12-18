@@ -1,186 +1,186 @@
-# .fnfc File Specification
+# .fnfc 文件规范
 
-*Updated 2024-04-29*
+*更新于 2024-04-29*
 
-- Manifest version: `1.0.0`
-- Metadata version: `2.2.2`
-- Chart data version: `2.0.0`
+- 清单（manifest）版本：`1.0.0`
+- 元数据版本：`2.2.2`
+- 谱面数据版本：`2.0.0`
 
-## Introduction
+## 简介
 
-This document describes the structure of the FNFC file format used for saving and loading charts in the Chart Editor for Friday Night Funkin'. It is designed to refactor how the game stores levels, as the original format was clunky and poorly extensible.
+本文档描述 Friday Night Funkin' 谱面编辑器中用于保存与读取谱面的 FNFC 文件格式结构。它的目的是重构游戏存储关卡的方式 —— 原本的格式既笨重又很难扩展。
 
-FNFC files are a store of all the required files for crediting and editing charts. This includes any relevant audio files, which is perfect for collaboration between charters.
+FNFC 文件保存了为谱面署名与编辑所需的全部文件，其中也包括相关音频文件，非常适合谱师之间协作。
 
-## Overview
+## 概览
 
-Friday Night Funkin' charts utilize a concept called "variations"; these are groups of difficulties which share gameplay data. This is done to prevent significant redundancy; if each chart
+Friday Night Funkin' 的谱面使用了「变体（variation）」这一概念：变体是一组共享同一套玩法数据的难度。这样做是为了避免大量冗余；
 
-If a difficulty for a song should have the same events as another difficulty, those difficulties should be in the same variation (for example, Normal and Hard). If a particular difficulty for a song should have different song events, characters, stages, or music (including instruments or vocals) from the base variation, they should use a different variation. Difficulties for a song start in the `default` variation.
+如果一首歌的某个难度应当与另一个难度拥有相同的事件，这两个难度就该放在同一个变体里（例如 Normal 与 Hard）。如果一首歌的某个难度需要与基础变体不同的事件、角色、舞台或音乐（包括伴奏与人声），就应当使用另一个变体。歌曲的难度默认从 `default` 变体开始。
 
-An example of this is the Erect and Nightmare difficulties. These are defined in an alternative variation, which allows for those difficulties to utilize different events and music from the base variation.
+一个例子是 Erect 与 Nightmare 难度。它们定义在另一个变体里，因此可以使用与基础变体不同的事件和音乐。
 
-The Chart Editor is made aware of which variations are available in the current chart file by querying the `playData.songVariations` key in the `default` variation's metadata file.
+谱面编辑器通过查询 `default` 变体元数据文件里的 `playData.songVariations` 键，得知当前谱面文件里有哪些变体可用。
 
-The chart data itself is split into two files. The `<songid>-metadata.json` file should contain all the information the game needs to display a song in menus such as Freeplay, including but not limited to the song name, artist, and BPM. The `<songid>-chart.json` should only contain the note data for each difficulty of that variation, and the song event data for the variation. This allows the game to, when it first loads, parse and cache the metadata for all available songs for use in menus, while keeping the bulky chart file data unloaded until that chart specifically is played.
+谱面数据本身拆成两个文件。`<songid>-metadata.json` 应当包含游戏在 Freeplay 等菜单里显示一首歌所需的全部信息，包括但不限于歌名、曲师与 BPM。`<songid>-chart.json` 只应包含该变体下每个难度的音符数据，以及该变体的事件数据。这样游戏启动时可以先解析并缓存所有可用歌曲的元数据供菜单使用，而把体积较大的谱面数据留到真正游玩那份谱面时再加载。
 
-Note that the game itself does not store its songs as FNFC files; rather, it stores the `metadata.json`, `chart.json`, and `.ogg` files separately.
+注意：游戏本身并不以 FNFC 文件的形式存储自己的歌曲，而是把 `metadata.json`、`chart.json` 与 `.ogg` 文件分开存放。
 
-Note also that the files may include some values whose functionality are not yet fully implemented into the game itself.
+另请注意：这些文件里可能包含一些功能尚未在游戏内完整实现的值。
 
-## File Contents
+## 文件内容
 
-FNFC files are standard ZIP files containing the following:
+FNFC 文件就是标准 ZIP 文件，包含以下内容：
 
-- `manifest.json`: This file contains minimal information to minimize work in the parsing of chart files.
-- `Inst.ogg`: Song instrumental for the default variation.
-- `Inst-<instid>.ogg`: *(optional)* An alternative instrumental which can be used.
-- `Voices-<charid>.ogg`: *(optional)* Song vocals for a specific character, for the default variation.
-- `Voices-<charid>-<variation>.ogg`: *(optional)* Song vocals for a specific character, for an alternate variation.
-- `<songid>-metadata.json`: Song metadata for the `default` variation.
-- `<songid>-metadata-<variation>.json`: *(optional)* Song metadata for alternate variations.
-- `<songid>-chart.json`: Song chart data for the `default` variation.
-- `<songid>-chart-<variation>.json`: *(optional)* Song chart data for alternate variations.
+- `manifest.json`：该文件只含最少的信息，以减少解析谱面文件时的工作量。
+- `Inst.ogg`：`default` 变体的歌曲伴奏。
+- `Inst-<instid>.ogg`：*（可选）* 可使用的替代伴奏。
+- `Voices-<charid>.ogg`：*（可选）* 指定角色在 `default` 变体下的人声轨。
+- `Voices-<charid>-<variation>.ogg`：*（可选）* 指定角色在替代变体下的人声轨。
+- `<songid>-metadata.json`：`default` 变体的歌曲元数据。
+- `<songid>-metadata-<variation>.json`：*（可选）* 替代变体的歌曲元数据。
+- `<songid>-chart.json`：`default` 变体的歌曲谱面数据。
+- `<songid>-chart-<variation>.json`：*（可选）* 替代变体的歌曲谱面数据。
 
-## Files
+## 各类文件
 
-Note that each component file contains its own separate [Semantic Version](https://semver.org/) number which the game adheres to when parsing. New functionality (with backwards compatibility) should be represented by a `1.x.0` change and breaking changes should be kept to a minimum, and represented by a `x.0.0` change.
+注意：每个组成文件都带有各自独立的[语义化版本](https://semver.org/)号，游戏解析时遵循该版本号。新增功能（且向后兼容）应当用 `1.x.0` 的变化表示，破坏性改动应尽量少，并用 `x.0.0` 的变化表示。
 
 ### manifest.json
 
-`manifest.json` is a JSON-formatted text file, containing a single object with the following keys:
+`manifest.json` 是 JSON 格式的文本文件，包含一个对象，键如下：
 
-- `version`: The Semantic Version string for the manifest file.
-- `songId`: The song ID associated with this chart. Used to allow the Chart Editor to easily determine the proper filenames for the `metadata` and `chart` files.
+- `version`：清单文件的语义化版本字符串。
+- `songId`：本谱面对应的歌曲 ID。用于让谱面编辑器方便地推断 `metadata` 与 `chart` 文件的正确文件名。
 
-#### manifest.json Example
+#### manifest.json 示例
 
 ```jsonc
 {
-  "version": "1.0.0", // The Semantic Version string.
-  "songId": "dadbattle" // The song ID.
+  "version": "1.0.0", // 语义化版本字符串。
+  "songId": "dadbattle" // 歌曲 ID。
 }
 ```
 
 ### Inst.ogg
 
-This is an audio file in the OGG container format with the Vorbis audio codec.
+OGG 容器格式、Vorbis 音频编码的音频文件。
 
-This file is mandatory. A chart file without an instrumental track is considered invalid.
+该文件是必需的。缺少伴奏轨的谱面文件会被视为无效。
 
-This file is used as the default backing track for the song.
+该文件用作歌曲的默认伴奏。
 
 ### Inst-<instid>.ogg
 
-This is an audio file in the OGG container format with the Vorbis audio codec.
+OGG 容器格式、Vorbis 音频编码的音频文件。
 
-This file is optional if no alternative instrumental is specified in any variation.
+如果任何变体都没有指定替代伴奏，则该文件是可选的。
 
-This file is used as an alternate backing track for the song. It is specified using the `playData.characters.instrumental` key in the current variation's metadata file.
+该文件用作歌曲的替代伴奏。通过当前变体元数据文件里的 `playData.characters.instrumental` 键来指定。
 
 ### Voices-<charid>.ogg
 
-This is an audio file in the OGG container format with the Vorbis audio codec.
+OGG 容器格式、Vorbis 音频编码的音频文件。
 
-This file is optional. The game will look for the specified file but will ignore if it is missing.
+该文件是可选的。游戏会去找指定文件，缺失时忽略。
 
-This file is used for the character vocal track for the song. The game will look for and play the vocal track for the player (using the ID specified by the `playData.characters.player` key in the current variation's metadata file), and the opponent (using the ID specified by the `playData.characters.opponent` key in the current variation's metadata file).
+该文件用作歌曲的角色人声轨。游戏会找并播放玩家的人声轨（使用当前变体元数据文件里 `playData.characters.player` 键指定的 ID）与对手的人声轨（使用 `playData.characters.opponent` 键指定的 ID）。
 
 ### Voices-<charid>-<variation>.ogg
 
-This is an audio file in the OGG container format with the Vorbis audio codec.
+OGG 容器格式、Vorbis 音频编码的音频文件。
 
-This file is optional. The game will look for the specified file but will ignore if it is missing.
+该文件是可选的。游戏会去找指定文件，缺失时忽略。
 
-This file is used for the character vocal track for the song, for the given variation. The game will look for and play the vocal track for the player and the opponent using the same JSON keys as the `Voices-<charid>.ogg` files for the default variation, while also applying the current variation ID.
+该文件用作指定变体下歌曲的角色人声轨。游戏会用与默认变体的 `Voices-<charid>.ogg` 相同的 JSON 键去找并播放玩家与对手的人声轨，同时套用当前变体 ID。
 
 ### <songid>-metadata.json
 
-`<songid>-metadata.json` is a JSON-formatted text file, specifying metadata about the default variation for this song. It has the following keys:
+`<songid>-metadata.json` 是 JSON 格式的文本文件，描述该歌曲 `default` 变体的元数据。键如下：
 
-- `version`: The Semantic Version string for the metadata file.
-- `songName`: The human readable name for the song, as a string.
-- `artist`: The human readable artist(s) for the song, as a string.
-- `timeFormat`: The time format. In the future, this will allow chart files to define the timestamps for BPM changes, note data, or event data, in fractional beats and steps, but for now the only supported value is the string `"ms"`.
-- `timeChanges`: An array of Song Time Change objects. Note that at least one Song Time Change object must be specified, with a timestamp of `0`.
-- `playData`: A Song Play Data object.
-- `offsets`: A Song Offset Data object.
-- `generatedBy`: A string specified when creating a chart. Should only be used for debugging purposes, and not read or used by the game. Custom engines should modify `Constants.hx` to ensure unique values in case of issues with the metadata or chart data.
+- `version`：元数据文件的语义化版本字符串。
+- `songName`：歌曲的可读名称，字符串。
+- `artist`：歌曲的可读曲师，字符串。
+- `timeFormat`：时间格式。将来会允许谱面文件以分数的「拍」与「步」来定义 BPM 变化、音符数据或事件数据的时间戳，但目前唯一支持的值是字符串 `"ms"`。
+- `timeChanges`：Song Time Change 对象数组。注意至少要有一个 Song Time Change 对象，且其时间戳为 `0`。
+- `playData`：Song Play Data 对象。
+- `offsets`：Song Offset Data 对象。
+- `generatedBy`：创建谱面时写入的字符串。只应用于调试，游戏不应读取或使用它。若元数据或谱面数据出问题，自定义引擎应修改 `Constants.hx` 以保证该值唯一。
 
-The Song Time Change objects have the following keys:
-- `t`: The timestamp for the BPM change, in milliseconds, as a float.
-- `bpm`: The new song timing, in beats per minute, as a float.
-- `n`: *optional* Time signature numerator, as an integer. Defaults to 4. (int). Optional, defaults to `4`.
-- `d`: *optional* Time signature denominator, as an integer. Should only ever be a power of two. Defaults to `4`.
-- `bt`: *optional* Beat tuplets. This defines how many steps each beat is divided into. Defaults to `[4, 4, 4, 4]`
+Song Time Change 对象的键如下：
+- `t`：BPM 变化的时间戳，单位毫秒，浮点数。
+- `bpm`：新的歌曲速度，单位 BPM（每分钟拍数），浮点数。
+- `n`：*可选* 拍号分子，整数。默认 `4`。
+- `d`：*可选* 拍号分母，整数。应当始终为 2 的幂。默认 `4`。
+- `bt`：*可选* 每拍的细分（beat tuplets）。定义每拍被切成多少步。默认 `[4, 4, 4, 4]`
 
-The Song Play Data objects have the following keys:
-- `album`: The album ID to display in the Freeplay menu, as a string ID.
-- `previewStart`: The timestamp to begin the audio preview for this track in the Freeplay Menu, in milliseconds, as a float.
-- `previewEnd`: The timestamp to end the audio preview for this track in the Freeplay Menu, in milliseconds, as a float.
-- `ratings`: An map object; each key is a difficulty ID and each value is an integer difficulty rating value for display in Freeplay.
-- `songVariations`: An array of string variation IDs this song has. The game will attempt to read `<songid>-metadata-<variationid>.json` and `<songid>-chart-<variationid>.json` files for each variation ID included in this list.
-- `difficulties`: An array of string difficulties this song has available to play. Any difficulties in this list will be made available to players in-game, and any difficulties not in this list will be ignored.
-- `characters`: A Song Character Data object.
-- `stage`: The stage to use for this chart, as a string ID.
-- `noteStyle`: The note style to use for this chart, as a string ID.
+Song Play Data 对象的键如下：
+- `album`：Freeplay 菜单里显示的专辑 ID，字符串 ID。
+- `previewStart`：Freeplay 菜单里试听该曲目的起始时间戳，单位毫秒，浮点数。
+- `previewEnd`：Freeplay 菜单里试听该曲目的结束时间戳，单位毫秒，浮点数。
+- `ratings`：映射对象；每个键是一个难度 ID，每个值是一个供 Freeplay 显示的整数难度评级。
+- `songVariations`：该歌曲拥有的变体 ID 字符串数组。对列表里的每个变体 ID，游戏都会去读 `<songid>-metadata-<variationid>.json` 与 `<songid>-chart-<variationid>.json`。
+- `difficulties`：该歌曲可玩难度的字符串数组。列表里的难度会在游戏内提供给玩家，不在列表里的难度会被忽略。
+- `characters`：Song Character Data 对象。
+- `stage`：本谱面使用的舞台，字符串 ID。
+- `noteStyle`：本谱面使用的音符皮肤，字符串 ID。
 
-The Song Character Data objects have the following keys:
-- `player`: The player character to use, as a string ID.
-- `girlfriend`: The girlfriend character to use, as a string ID.
-- `opponent`: The opponent character to use, as a string ID.
-- `instrumental`: The instrumental ID to use. Defaults to a blank string to use `Inst.ogg`
-- `altInstrumentals`:
+Song Character Data 对象的键如下：
+- `player`：使用的玩家角色，字符串 ID。
+- `girlfriend`：使用的女友角色，字符串 ID。
+- `opponent`：使用的对手角色，字符串 ID。
+- `instrumental`：使用的伴奏 ID。默认空字符串，即使用 `Inst.ogg`
+- `altInstrumentals`：
 
-The Song Offset Data objects have the following keys:
+Song Offset Data 对象的键如下：
 
-#### <songid>-metadata.json Example
+#### <songid>-metadata.json 示例
 
 ```jsonc
 {
-  "version": "2.2.2", // Semantic Version string
-  "songName": "DadBattle", // Readable song name
-  "artist": "Kawai Sprite", // Song artist(s)
-  "timeFormat": "ms", // Time format to use
-  "timeChanges": [{ // List of BPM changes. Must have at least one.
-    "t": 0, // BPM change timestamp in milliseconds.
-    "bpm": 180 // The target BPM.
+  "version": "2.2.2", // 语义化版本字符串
+  "songName": "DadBattle", // 可读的歌名
+  "artist": "Kawai Sprite", // 曲师
+  "timeFormat": "ms", // 使用的时间格式
+  "timeChanges": [{ // BPM 变化列表。至少一条。
+    "t": 0, // BPM 变化的时间戳，单位毫秒。
+    "bpm": 180 // 目标 BPM。
   }],
   "playData": {
-    "album": "volume1", // The album to display in Freeplay.
-    "previewStart": 0, // Time (ms) to start preview at
-    "previewEnd": 15000, // Time (ms) to end preview at
-    "ratings": { // Rating data for each difficulty
-      "easy": 1, // Rating for Easy difficulty
-      "normal": 3, // Rating for Normal difficulty
-      "hard": 5 // Rating for Hard difficulty
+    "album": "volume1", // Freeplay 里显示的专辑。
+    "previewStart": 0, // 试听起始时间（ms）
+    "previewEnd": 15000, // 试听结束时间（ms）
+    "ratings": { // 每个难度的评级数据
+      "easy": 1, // Easy 难度评级
+      "normal": 3, // Normal 难度评级
+      "hard": 5 // Hard 难度评级
     },
-    "songVariations": [ // Available variation files.
-      "erect" // This says dadbattle-metadata-erect.json exists.
+    "songVariations": [ // 可用的变体文件。
+      "erect" // 表示存在 dadbattle-metadata-erect.json。
     ],
-    "difficulties": [ // Available difficulties.
+    "difficulties": [ // 可用难度。
       "easy",
       "normal",
       "hard"
     ],
-    "characters": { // Characters to use for this variation.
+    "characters": { // 本变体使用的角色。
       "player": "bf", // Boyfriend
       "girlfriend": "gf", // Girlfriend
       "opponent": "dad" // Daddy Dearest
     },
-    "stage": "mainStage", // Week 1 stage.
-    "noteStyle": "funkin" // Default note style.
+    "stage": "mainStage", // 第 1 周的舞台。
+    "noteStyle": "funkin" // 默认音符皮肤。
   },
-  "generatedBy": "EliteMasterEric (by hand)" // Unique string.
+  "generatedBy": "EliteMasterEric (by hand)" // 唯一字符串。
 }
 
 ```
 
 ### <songid>-chart.json
-Song chart data for the `default` variation.
+`default` 变体的歌曲谱面数据。
 
 ### <songid>-metadata-<variation>.json
-*(optional)* Song metadata for alternate variations.
+*（可选）* 替代变体的歌曲元数据。
 
 ### <songid>-chart-<variation>.json
-*(optional)* Song chart data for alternate variations.
+*（可选）* 替代变体的歌曲谱面数据。

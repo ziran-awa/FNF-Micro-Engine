@@ -1,10 +1,10 @@
-# Mac Compiling Guide + Considerations
+# Mac 编译指南与注意事项
 
-There's a few extra considerations when compiling FNF for Mac that *we* have to handle when creating a wider release.
-- [Creating a Universal Binary](#creating-a-universal-binary)
-- Code-signing
-- Notarizing
+给 Mac 编译 FNF 时还有几件额外的事要处理（做正式发布时必须处理）。
+- [生成 Universal Binary](#生成-universal-binary)
+- 代码签名
+- 公证（Notarizing）
 
-## Creating a Universal Binary
+## 生成 Universal Binary
 
-Run the `art/macos-universal.sh` script, which automatically compiles release versions of both arm64 and x86 of Funkin. You can also see there for reference of how it's done.
+执行 `art/macos-universal.sh` 脚本，它会自动分别编译 arm64 与 x86 两个版本的发行版。脚本本身也可以当作参考实现来看。

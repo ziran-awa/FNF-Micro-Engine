@@ -1,35 +1,35 @@
-# Compiling Friday Night Funkin' for Mobile Devices
+# 为移动设备编译 Friday Night Funkin'
 
-Before starting, **make sure your game builds on desktop.**
-Check [COMPILING.md](./COMPILING.md) if you haven’t done that yet.
+开始之前，**请先确保游戏能在桌面端构建成功**。
+如果还没做，请先看 [COMPILING.md](./COMPILING.md)。
 
 ## Android
 
-0. **Create a new folder** – this will store Android tools (remember where you put it!).
-1. **Open a terminal as Administrator.**
-2. Run this in the terminal (replace the path with your actual folder):
+0. **新建一个文件夹** —— 用来存放 Android 工具链（记住放在哪里！）。
+1. **以管理员身份打开终端。**
+2. 在终端里执行（把路径换成你自己的文件夹）：
    ```bash
    setx ANDROID_HOME "C:\path\to\your\folder" /M
    ```
-3. Download [Android Studio Command-line Tools](https://developer.android.com/studio#command-line-tools-only).
-4. Extract the ZIP into your folder from step 1.
-5. (Optional) Close and reopen the terminal if needed.
-6. Run:
+3. 下载 [Android Studio 命令行工具](https://developer.android.com/studio#command-line-tools-only)。
+4. 把 ZIP 解压到第 1 步建的文件夹里。
+5. （可选）如有必要，关闭并重新打开终端。
+6. 执行：
    ```bash
    sdkmanager --install "build-tools;35.0.0" "ndk;29.0.13113456" "platforms;android-29" "platforms;android-35"
    ```
-   - The latest NDK is not compatible with Lime you have to use the old one.
-7. Download and install [JDK 17 (MSI)](https://adoptium.net/temurin/releases/?version=17&os=windows).
-8. Run:
+   - 最新版 NDK 与 Lime 不兼容，必须用这里指定的旧版本。
+7. 下载并安装 [JDK 17 (MSI)](https://adoptium.net/temurin/releases/?version=17&os=windows)。
+8. 执行：
    ```bash
    lime setup android
    ```
-   Use these when asked:
-   - **Android SDK:** `C:\path\to\your\folder`
-   - **Android NDK:** `C:\path\to\your\folder\ndk\29.0.13113456`
-   - **JDK:** `C:\Program Files\Java\jdk-17`
+   被问到时填这些：
+   - **Android SDK：** `C:\path\to\your\folder`
+   - **Android NDK：** `C:\path\to\your\folder\ndk\29.0.13113456`
+   - **JDK：** `C:\Program Files\Java\jdk-17`
 
-9. Now build your game:
+9. 现在构建游戏：
     ```bash
     lime test android
     ```
@@ -37,62 +37,62 @@ Check [COMPILING.md](./COMPILING.md) if you haven’t done that yet.
 
 ### macOS
 
-0. **Create a new folder** – this will store Android tools (remember where you put it!).
-1. Open **Terminal** (Command ⌘ + Space → type “terminal” → Enter).
-2. In Terminal:
+0. **新建一个文件夹** —— 用来存放 Android 工具链（记住放在哪里！）。
+1. 打开**终端**（Command ⌘ + 空格 → 输入 “terminal” → 回车）。
+2. 在终端里执行：
    ```bash
    cd /path/to/your/folder
    export ANDROID_HOME=/path/to/your/folder
    export PATH=$PATH:$ANDROID_HOME/cmdline-tools:$ANDROID_HOME/cmdline-tools/bin:$ANDROID_HOME/platform-tools
    ```
-3. Download [Android Studio Command-line Tools](https://developer.android.com/studio#command-line-tools-only).
-4. Extract the ZIP into your folder from step 1.
-5. (Optional) Restart Terminal if needed.
-6. Run:
+3. 下载 [Android Studio 命令行工具](https://developer.android.com/studio#command-line-tools-only)。
+4. 把 ZIP 解压到第 1 步建的文件夹里。
+5. （可选）如有必要，重启终端。
+6. 执行：
    ```bash
    sdkmanager --install "build-tools;35.0.0" "ndk;29.0.13113456" "platforms;android-29" "platforms;android-35"
    ```
-7. Download and install [JDK 17 for macOS](https://adoptium.net/temurin/releases/?os=mac&version=17).
-8. Run:
+7. 下载并安装 [JDK 17 for macOS](https://adoptium.net/temurin/releases/?os=mac&version=17)。
+8. 执行：
    ```bash
    lime setup android
    ```
-   Use these when asked:
-   - **Android SDK:** `/path/to/your/folder`
-   - **Android NDK:** `/path/to/your/folder/ndk/28.0.13004108`
-   - **JDK:** `/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home`
-     _(If not asked for JDK, don’t worry — just skip it.)_
+   被问到时填这些：
+   - **Android SDK：** `/path/to/your/folder`
+   - **Android NDK：** `/path/to/your/folder/ndk/28.0.13004108`
+   - **JDK：** `/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home`
+     _（如果没问 JDK，不用管，跳过即可。）_
 
-9. Build your game:
+9. 构建游戏：
     ```bash
     lime test android
     ```
 
 ## iOS
-Note that you can only build the game for iOS on a computer running MacOS.
+注意：只能在运行 MacOS 的电脑上为 iOS 构建游戏。
 
-0. Build the game for desktop to make sure everything works. Check [COMPILING.md](./COMPILING.md).
-1. Get Xcode from the app store on your MacOS Machine.
-2. Download the iPhone SDK (First thing that pops up in Xcode)
-3. Open up a terminal tab and run `lime test ios -xcode`
-4. You will need to sign your own copy in order to run the game with a real iOS device! That requires an Apple Developer account, sorry!
-   - To run with an iOS simulator instead of `-xcode` use `-simulator`
+0. 先把桌面版构建成功，确认一切正常。参见 [COMPILING.md](./COMPILING.md)。
+1. 在 Mac 上从 App Store 安装 Xcode。
+2. 下载 iPhone SDK（打开 Xcode 后第一个弹出的就是）。
+3. 打开一个终端标签页，执行 `lime test ios -xcode`
+4. 想在真机 iOS 设备上运行，你需要自己签名一份！这需要 Apple Developer 账号，抱歉。
+   - 想用 iOS 模拟器而不是真机，把 `-xcode` 换成 `-simulator`
 
-### iOS Troubleshooting
+### iOS 疑难排查
 
 - **A required plugin failed to load. Please ensure system content is up-to-date — try running 'xcodebuild -runFirstLaunch'.**
-Make sure you have the iOS SDK isntalled, see Step 2.
+确认 iOS SDK 已安装，见第 2 步。
 
 - **error: No Accounts: Add a new account in Accounts settings. (in target 'Funkin' from project 'Funkin')**
 
-Open XCode, press CMD+, to open Settings, select Accounts, add an Apple ID.
+打开 XCode，按 CMD+, 进入设置，选择 Accounts，添加一个 Apple ID。
 
 - error: No Account for Team "Z7G7AVNGSH". Add a new account in Accounts settings or verify that your accounts have valid credentials.
 
-Open `project.hxp` and change `IOS_TEAM_ID` to your personal team's ID.
+打开 `project.hxp`，把 `IOS_TEAM_ID` 改成你自己团队的 ID。
 
 - error: Failed Registering Bundle Identifier: The app identifier "me.funkin.fnf" cannot be registered to your development team because it is not available.
 
-The Funkin' Crew are the only ones that can build an iOS app with the identifier `me.funkin.fnf`. Open `project.hxp` and change `PACKAGE_NAME` to a unique value.
+`me.funkin.fnf` 这个标识符已被官方应用注册，个人开发团队无法使用。打开 `project.hxp`，把 `PACKAGE_NAME` 改成一个唯一值。
 
 - error: No profiles for 'me.funkin.fnf' were found: Xcode couldn't find any iOS App Development provisioning profiles matching 'me.funkin.fnf'
