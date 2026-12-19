@@ -59,6 +59,7 @@ import funkin.play.notes.notestyle.NoteStyle;
 import funkin.play.notes.Strumline;
 import funkin.play.notes.SustainTrail;
 import funkin.play.notes.NoteVibrationsHandler;
+import funkin.play.Replay.StateRecord;
 import funkin.play.scoring.Scoring;
 import funkin.play.song.Song;
 import funkin.play.stage.Stage;
@@ -179,11 +180,17 @@ class PlayState extends MusicBeatSubState
    */
   public static var instance:Null<PlayState>;
 
+  /** 本局是否在播放回放（由选歌界面决定）。 */
+  public static var replayMode:Bool = false;
+
   /**
    * This sucks. We need this because FlxG.resetState(); assumes the constructor has no arguments.
    * @see https://github.com/HaxeFlixel/flixel/issues/2541
    */
   static var lastParams:Null<PlayStateParams>;
+
+  /** 回放录制/播放器；正常游玩时录制输入，回放模式下按帧注入输入。 */
+  var replay:Null<Replay> = null;
 
   /**
    * PUBLIC INSTANCE VARIABLES
@@ -554,6 +561,34 @@ class PlayState extends MusicBeatSubState
    * If true, player will not gain or lose score from notes.
    */
   public var isBotPlayMode:Bool = false;
+
+  /** 单曲设置：生命回复倍率。 */
+  public var healthGainMult:Float = 1.0;
+
+  /** 单曲设置：生命扣除倍率。 */
+  public var healthLossMult:Float = 1.0;
+
+  /** 单曲设置：失误即死。 */
+  public var instakillOnMiss:Bool = false;
+
+  /** 单曲设置：滚动方向覆盖（空字符串=跟随全局，`"down"` / `"up"`）。 */
+  var songScrollMode:String = '';
+
+  /** 当前这局是否使用下落式（单曲覆盖优先于全局设置）。 */
+  public function isDownscrollActive():Bool
+  {
+    return computeDownscroll(songScrollMode);
+  }
+
+  static function computeDownscroll(mode:String):Bool
+  {
+    if (mode == 'down') return true;
+    if (mode == 'up') return false;
+    #if mobile
+    if (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows && !ControlsHandler.hasExternalInputDevice) return true;
+    #end
+    return Preferences.downscroll;
+  }
 
   /**
    * Whether the results screen should show up before returning to the chart editor.
@@ -1170,7 +1205,14 @@ class PlayState extends MusicBeatSubState
     isPlaytestResults = params.playtestResults ?? false;
     isMinimalMode = params.minimalMode ?? false;
     startTimestamp = params.startTimestamp ?? 0.0;
-    playbackRate = params.playbackRate ?? 1.0;
+
+    // 单曲设置（歌词/谱面共用的 key）：滚动方向、生命倍率、失误即死、默认播放倍率。
+    final songSettingsKey:String = Preferences.songScrollSpeedKey(currentSong?.id, currentVariation);
+    songScrollMode = Preferences.getSongScrollMode(songSettingsKey);
+    healthGainMult = Preferences.getSongHealthGain(songSettingsKey);
+    healthLossMult = Preferences.getSongHealthLoss(songSettingsKey);
+    instakillOnMiss = Preferences.getSongInstakill(songSettingsKey);
+    playbackRate = params.playbackRate ?? Preferences.getSongPlaybackRate(songSettingsKey);
     overrideMusic = params.overrideMusic ?? false;
     previousCameraFollowPoint = params.cameraFollowPoint;
     mirrorSongData = params.mirrored ?? false;
@@ -1209,9 +1251,12 @@ class PlayState extends MusicBeatSubState
     if (nulNoteStyle == null) throw "Failed to retrieve both note style and default note style. This shouldn't happen!";
     noteStyle = nulNoteStyle;
 
-    // Strumlines
+    // Strumlines（滚动方向按单曲设置覆盖全局）
     playerStrumline = new Strumline(noteStyle, !isBotPlayMode, currentChart?.scrollSpeed);
     opponentStrumline = new Strumline(noteStyle, false, currentChart?.scrollSpeed);
+    final downNow:Bool = computeDownscroll(songScrollMode);
+    playerStrumline.isDownscroll = downNow;
+    opponentStrumline.isDownscroll = downNow;
 
     // Healthbar
     healthBarBG = FunkinSprite.create(0, 0, 'healthBar');
@@ -1351,6 +1396,21 @@ class PlayState extends MusicBeatSubState
     resetCamera();
 
     initPreciseInputs();
+
+    // 回放：正常游玩时每局都录一份输入；回放模式则读入 `Replay.preparedPath`。
+    replay = new Replay(this);
+    if (replayMode)
+    {
+      replay.load();
+
+      // 左上角 (0, 0) 的红色 REPLAY 标识。
+      final replayTag:FlxText = new FlxText(0, 0, 0, 'REPLAY', 24);
+      replayTag.setFormat(Paths.uiFont(), 24, FlxColor.RED, LEFT);
+      replayTag.cameras = [camHUD];
+      replayTag.scrollFactor.set(0, 0);
+      replayTag.zIndex = 100000;
+      add(replayTag);
+    }
 
     FlxG.worldBounds.set(0, 0, FlxG.width, FlxG.height);
 
@@ -1959,6 +2019,9 @@ class PlayState extends MusicBeatSubState
     perfSegEvents = (haxe.Timer.stamp() - perfSegStart) * 1000.0;
     perfSegStart = haxe.Timer.stamp();
     #end
+
+    // 回放模式：按歌曲时间把录制的按键注入队列（必须在 processInputQueue 之前）。
+    if (replay != null) replay.update(elapsed);
 
     // Handle keybinds.
     processInputQueue();
@@ -2749,9 +2812,107 @@ class PlayState extends MusicBeatSubState
     return true;
   }
 
+  /** Replay.update 用：歌曲正式开唱后才开始按帧注入输入（倒计时里不操作）。 */
+  public function songStartedForReplay():Bool
+  {
+    return initialized && !startingSong && !isSongEnd && !isGamePaused;
+  }
+
+  /** 回放帧：按下某条轨道。 */
+  public function replayPress(lane:Int):Void
+  {
+    inputPressQueue.push({
+      noteDirection: cast lane,
+      timestamp: PreciseInputManager.getCurrentTimestamp(),
+      keyCode: 1000 + lane
+    });
+  }
+
+  /** 回放帧：松开某条轨道。 */
+  public function replayRelease(lane:Int):Void
+  {
+    inputReleaseQueue.push({
+      noteDirection: cast lane,
+      timestamp: PreciseInputManager.getCurrentTimestamp(),
+      keyCode: 1000 + lane
+    });
+  }
+
+  /**
+   * 把本局输入与成绩写成回放（`.rsd` + `.txt`）。
+   * 练习/自动游玩/正在看回放时不保存，避免污染回放列表。
+   */
+  function saveReplayRecord():Void
+  {
+    if (replay == null || replayMode || isPracticeMode || isBotPlayMode) return;
+
+    final t = Highscore.tallies;
+    final total:Int = t.totalNotes > 0 ? t.totalNotes : (t.totalNotesHit + t.missed);
+    var percent:Float = total > 0 ? (t.sick + t.good - t.missed) / total : 0;
+    if (percent < 0) percent = 0;
+    if (percent > 1) percent = 1;
+
+    var songSpeed:Float = 1.0;
+    try
+    {
+      songSpeed = Preferences.getSongScrollSpeed(Preferences.songScrollSpeedKey(currentSong?.id, currentVariation));
+    }
+    catch (e:Dynamic) {}
+
+    final modDir:String = PsychModHandler.psychSongModFolder(currentSong?.id) ?? 'originFunkin';
+
+    final record:StateRecord = {
+      songId: currentSong?.id ?? '',
+      songName: currentSong?.id ?? '',
+      difficulty: currentDifficulty,
+      variation: currentVariation,
+      playDate: Date.now().toString(),
+      modDir: modDir,
+      songLength: FlxG.sound.music != null ? FlxG.sound.music.length : 0,
+      songSpeed: songSpeed,
+      playbackRate: playbackRate,
+      healthGain: healthGainMult,
+      healthLoss: healthLossMult,
+      cpuControlled: isBotPlayMode,
+      practiceMode: isPracticeMode,
+      instakillOnMiss: instakillOnMiss,
+      playOpponent: false,
+      flipChart: mirrorSongData,
+      songScore: Std.int(songScore),
+      ratingPercent: percent,
+      ratingFC: t.missed == 0 ? 'FC' : (t.missed <= 10 ? 'SDCB' : 'SDG'),
+      songHits: t.sick + t.good + t.bad + t.shit,
+      highestCombo: t.maxCombo,
+      songMisses: t.missed,
+      hitMapTime: [],
+      hitMapMs: [],
+      replayVersion: 2,
+      sickCount: t.sick,
+      goodCount: t.good,
+      badCount: t.bad,
+      shitCount: t.shit,
+      mania: 4,
+      safeFrames: 10,
+      ratingOffset: 0,
+      noteOffset: 0,
+      botPlay: isBotPlayMode,
+      gameplaySettingsJson: ''
+    };
+
+    replay.savePlayRecord(record);
+  }
+
   public override function destroy():Void
   {
     performCleanup();
+
+    // 回放会临时覆盖单曲速度/播放倍率，退出时一定要还原。
+    Replay.restoreSettings();
+    if (replayMode)
+    {
+      replayMode = false;
+      Replay.preparedPath = null;
+    }
 
     // Psych's `onDestroy` runs as the song's state goes away.
     callPsychLua('onDestroy', []);
@@ -2851,9 +3012,7 @@ class PlayState extends MusicBeatSubState
      */
   function initHealthBar():Void
   {
-    final isDownscroll:Bool = #if mobile (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
-      && !ControlsHandler.hasExternalInputDevice)
-      || #end Preferences.downscroll;
+    final isDownscroll:Bool = isDownscrollActive();
 
     var healthBarYPos:Float = isDownscroll ? FlxG.height * 0.1 : FlxG.height * 0.9;
 
@@ -2928,9 +3087,7 @@ class PlayState extends MusicBeatSubState
     // Create subtitles if they are enabled.
     if (Preferences.subtitles)
     {
-      final isDownscroll:Bool = #if mobile (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
-        && !ControlsHandler.hasExternalInputDevice)
-        || #end Preferences.downscroll;
+      final isDownscroll:Bool = isDownscrollActive();
 
       final subtitlesAlignment:SubtitlesAlignment = isDownscroll ? SubtitlesAlignment.SUBTITLES_TOP : SubtitlesAlignment.SUBTITLES_BOTTOM;
       subtitles = new Subtitles(0, 139, subtitlesAlignment);
@@ -2951,9 +3108,7 @@ class PlayState extends MusicBeatSubState
     final barType:String = Preferences.timeBarType;
     if (barType == 'Disabled') return;
 
-    final isDownscroll:Bool = #if mobile (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
-      && !ControlsHandler.hasExternalInputDevice)
-      || #end Preferences.downscroll;
+    final isDownscroll:Bool = isDownscrollActive();
 
     // Psych 把时间条放在血条的另一端：常规滚动在顶部、下落式在底部，因此永远不会和血条打架。
     final textY:Float = isDownscroll ? (FlxG.height - 74) : 8;
@@ -3810,14 +3965,14 @@ class PlayState extends MusicBeatSubState
     playerStrumline.x = (FlxG.width - halfCenter) - (playerStrumline.width * 0.5) + (cutoutSize / 2.0);
     // playerStrumline.x = FlxG.width - playerStrumline.width - Constants.STRUMLINE_X_OFFSET; // Centered style
 
-    playerStrumline.y = Preferences.downscroll ? FlxG.height - playerStrumline.height - Constants.STRUMLINE_Y_OFFSET - noteStyle.getStrumlineOffsets()[1] : Constants.STRUMLINE_Y_OFFSET;
+    playerStrumline.y = isDownscrollActive() ? FlxG.height - playerStrumline.height - Constants.STRUMLINE_Y_OFFSET - noteStyle.getStrumlineOffsets()[1] : Constants.STRUMLINE_Y_OFFSET;
 
     playerStrumline.zIndex = 1001;
     playerStrumline.cameras = [camHUD];
 
     // Position the opponent strumline centered on the left half of the screen.
     opponentStrumline.x = halfCenter - (opponentStrumline.width * 0.5);
-    opponentStrumline.y = Preferences.downscroll ? FlxG.height - opponentStrumline.height - Constants.STRUMLINE_Y_OFFSET - noteStyle.getStrumlineOffsets()[1] : Constants.STRUMLINE_Y_OFFSET;
+    opponentStrumline.y = isDownscrollActive() ? FlxG.height - opponentStrumline.height - Constants.STRUMLINE_Y_OFFSET - noteStyle.getStrumlineOffsets()[1] : Constants.STRUMLINE_Y_OFFSET;
 
     opponentStrumline.zIndex = 1000;
     opponentStrumline.cameras = [camHUD];
@@ -4825,8 +4980,12 @@ class PlayState extends MusicBeatSubState
   {
     if (isGamePaused) return;
     if (chatFocus) return; // 聊天栏输入时不触发游戏按键
+    // 回放模式下只接受回放帧里的输入，屏蔽真实键盘。
+    if (replayMode) return;
 
     var lane:Int = Std.int(event.noteDirection) % 4;
+
+    if (replay != null && !isBotPlayMode) replay.recordInput(lane, true, Conductor.instance.songPosition);
 
     #if sys
     // 对战：客端（P2）的按键控制对手侧，发给房主；本地也走对手侧演出。
@@ -4862,8 +5021,11 @@ class PlayState extends MusicBeatSubState
   function onKeyRelease(event:PreciseInputEvent):Void
   {
     if (chatFocus) return;
+    if (replayMode) return;
 
     var lane:Int = Std.int(event.noteDirection) % 4;
+
+    if (replay != null && !isBotPlayMode) replay.recordInput(lane, false, Conductor.instance.songPosition);
 
     #if sys
     if (netVersus && !funkin.net.NetSession.isHost)
@@ -5059,7 +5221,7 @@ class PlayState extends MusicBeatSubState
         // Grant the player health.
         if (!isBotPlayMode && holdNote.scoreable)
         {
-          health += Constants.HEALTH_HOLD_BONUS_PER_SECOND * elapsed;
+          health += Constants.HEALTH_HOLD_BONUS_PER_SECOND * elapsed * healthGainMult;
           songScore += Constants.SCORE_HOLD_BONUS_PER_SECOND * elapsed;
         }
 
@@ -5596,7 +5758,8 @@ class PlayState extends MusicBeatSubState
     // Calling event.cancelEvent() skips animations and penalties. Neat!
     if (event.eventCanceled) return;
 
-    health += event.healthChange;
+    health += event.healthChange * (event.healthChange > 0 ? healthGainMult : healthLossMult);
+    if (instakillOnMiss && event.healthChange < 0) health = Constants.HEALTH_MIN;
     songScore += event.scoreChange;
 
     if (!isPracticeMode)
@@ -5732,7 +5895,10 @@ class PlayState extends MusicBeatSubState
       default:
         // Nothing!
     }
-    health += healthChange;
+    // 单曲设置：生命回复/扣除倍率；失误即死时直接把血量打空。
+    health += healthChange * (healthChange > 0 ? healthGainMult : healthLossMult);
+    if (instakillOnMiss && daRating == 'miss') health = Constants.HEALTH_MIN;
+
     if (isComboBreak)
     {
       // Break the combo, but don't increment tallies.misses.
@@ -5901,7 +6067,7 @@ class PlayState extends MusicBeatSubState
       // adds current song data into the tallies for the level (story levels)
       Highscore.talliesLevel = Highscore.combineTallies(Highscore.tallies, Highscore.talliesLevel);
 
-      if (!isPracticeMode && !isBotPlayMode)
+      if (!isPracticeMode && !isBotPlayMode && !replayMode)
       {
         isNewHighscore = Save.instance.isSongHighScore(currentSong.id, suffixedDifficulty, data);
 
@@ -5915,6 +6081,9 @@ class PlayState extends MusicBeatSubState
         }
       }
     }
+
+    // 记录本局回放（练习/自动游玩/回放模式内部会跳过）。
+    saveReplayRecord();
 
     if (PlayStatePlaylist.isStoryMode)
     {

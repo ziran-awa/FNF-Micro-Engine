@@ -1,312 +1,689 @@
 package funkin.ui.freeplay;
 
+import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxSprite;
+import flixel.group.FlxSpriteGroup;
+import flixel.math.FlxMath;
 import flixel.text.FlxText;
+import flixel.tweens.FlxEase;
+import flixel.tweens.FlxTween;
 import flixel.util.FlxColor;
 import funkin.Paths;
 import funkin.Preferences;
 import funkin.audio.FunkinSound;
-import funkin.ui.flat.FlatDialog;
-import funkin.ui.flat.FlatTheme;
+import funkin.ui.MusicBeatSubState;
 import funkin.util.HapticUtil;
+import funkin.util.L10n;
 import funkin.util.TouchUtil;
 
 /**
  * 单曲设置弹窗（Freeplay 详情面板 →「设置」）。
  *
- * 外壳直接用 {@link FlatDialog}：跟主菜单的缺内容提示、设置页（HaxeUI + `FlatUI`）是同一套
- * 扁平视觉 —— 纯色圆角面板、一档强调色、没有渐变与描边。这里只负责往内容区里塞「滚动速度」
- * 这一行，以及它自己的键盘 / 触摸交互。
+ * 仿 source-nf `GameplayChangersSubstate` 的极简菜单风格：
+ * - 全屏 0.6 黑色遮罩，没有卡片底板/圆角面板/按钮；
+ * - 一列大号选项文字，数值直接贴在文字右侧；选中行 alpha 1，其余 0.6；
+ * - ↑/↓ 选择、←/→ 调节（浮点按住 0.5 秒后连续滑动）、确认 切换开关、
+ *   RESET 重置本曲全部设置、BACK 保存并关闭；
+ * - 鼠标：点击行选择并调节、滚轮上下选择、点击行外关闭。
  *
- * 这些值**按歌存**（`Preferences.songScrollSpeedKey`），改 A 歌不影响 B 歌 —— 这正是
- * 「歌曲的独立设置」的意思。以后加判定窗口 / 音符颜色，只需要往内容区里再堆一行，
- * 面板高度由 {@link contentHeight} 统一给。
+ * 数值按歌存（`Preferences.songScrollSpeedKey`），换一首歌就是另一套值。
+ * 仍直接继承 {@link MusicBeatSubState}，并使用独立相机盖在 Freeplay 之上。
  */
-class SongSettingsSubState extends FlatDialog
+class SongSettingsSubState extends MusicBeatSubState
 {
-  // ---- 内容区 ----
-  static inline final DIALOG_WIDTH:Int = 520;
-  static inline final STEP_BUTTON_SIZE:Int = 36;
-  static inline final RESET_W:Int = 132;
-  static inline final RESET_H:Int = 34;
-  /** 数值框在「−」「+」之间的预留宽度。 */
-  static inline final VALUE_GAP:Float = 76;
+  /** 按住 ←/→ 多久之后进入连续调节（同 source-nf 的 0.5s）。 */
+  static inline final HOLD_DELAY:Float = 0.5;
+  /** 打开瞬间的输入保护，防止开弹窗的那一下点击立刻关掉它。 */
+  static inline final INPUT_DELAY:Float = 0.12;
 
-  /** 内容区总高：按钮行 36 + 说明 22 + 重置按钮 34 + 间隙。 */
-  static inline final CONTENT_H:Float = 100;
+  static inline final TEXT_MAIN:Int = 0xFFFFFFFF;
+  static inline final TEXT_DIM:Int = 0xFF8A93A6;
 
-  /** 按住 ←/→ 多久之后开始连发。 */
-  static inline final HOLD_DELAY:Float = 0.42;
-
-  /** 连发间隔。 */
-  static inline final HOLD_REPEAT:Float = 0.07;
-
+  final songTitle:String;
   final songKey:String;
-
-  /** 值变了就通知外面刷新详情面板上的显示。 */
   final onChanged:Null<Void->Void>;
 
-  var valueText:Null<FlxText> = null;
-  var minusBtn:Null<FlxSprite> = null;
-  var plusBtn:Null<FlxSprite> = null;
-  var minusText:Null<FlxText> = null;
-  var plusText:Null<FlxText> = null;
+  var popupCam:Null<FlxCamera> = null;
+  var canvas:FlxSpriteGroup;
+  var overlay:FlxSprite;
 
-  var resetBtn:Null<FlxSprite> = null;
-  var resetText:Null<FlxText> = null;
+  var headerText:Null<FlxText> = null;
+  var subtitleText:Null<FlxText> = null;
+  var hintText:Null<FlxText> = null;
 
-  var holdTimer:Float = 0;
+  var options:Array<SongOptionDef> = [];
+  var optionLabels:Array<FlxText> = [];
+  var optionValues:Array<FlxText> = [];
+  var rowY:Array<Float> = [];
+  var rowLeft:Float = 0;
+  var rowRight:Float = 0;
+  var rowPitch:Float = 52;
+  var curSelected:Int = 0;
+
   var holdDirection:Int = 0;
+  var holdTime:Float = 0;
+  var holdValue:Float = 1;
+  var openTime:Float = 0;
+  var closing:Bool = false;
 
-  /**
-   * @param songTitle 弹窗副标题显示的曲名。
-   * @param songKey   `Preferences.songScrollSpeedKey()` 生成的存储键。
-   * @param onChanged 数值变化时的回调（外面用来刷详情面板）。
-   */
   public function new(songTitle:String, songKey:String, ?onChanged:Null<Void->Void>)
   {
-    super('歌曲设置', songTitle, [{label: '完成', accent: true}], DIALOG_WIDTH);
-
+    super(FlxColor.TRANSPARENT);
+    this.songTitle = songTitle != null ? songTitle : '';
     this.songKey = songKey;
     this.onChanged = onChanged;
   }
 
-  // ------------------------------------------------------------------
-  // 内容区
-  // ------------------------------------------------------------------
-
-  override function contentHeight():Float
+  override function create():Void
   {
-    return CONTENT_H;
-  }
+    super.create();
 
-  override function buildContent(x:Float, y:Float, width:Float):Void
-  {
-    final rowY:Float = y;
+    // 后加入相机列表 ⇒ 永远盖在 Freeplay 的 funnyCam 之上。
+    popupCam = new FlxCamera(0, 0, FlxG.width, FlxG.height);
+    popupCam.bgColor = FlxColor.TRANSPARENT;
+    FlxG.cameras.add(popupCam, false);
+    cameras = [popupCam];
 
-    final label:FlxText = makeText(16, FlatTheme.TEXT);
-    label.text = '滚动速度';
-    label.setPosition(x, rowY + 8);
-    addRise(label);
+    canvas = new FlxSpriteGroup();
+    canvas.cameras = [popupCam];
+    add(canvas);
 
-    final right:Float = x + width;
+    buildOptions();
+    buildLayout();
 
-    plusBtn = makeStepButton(right - STEP_BUTTON_SIZE, rowY);
-    plusText = makeStepLabel(cast plusBtn, '+');
+    // source-nf 的菜单没有弹性缩放，只做非常轻的淡入。
+    canvas.alpha = 0;
+    FlxTween.tween(canvas, {alpha: 1}, 0.12, {ease: FlxEase.quadOut});
 
-    minusBtn = makeStepButton(right - STEP_BUTTON_SIZE * 2 - VALUE_GAP, rowY);
-    minusText = makeStepLabel(cast minusBtn, '−');
-
-    // 数值夹在两个按钮中间。
-    valueText = makeText(20, FlatTheme.ACCENT);
-    valueText.text = '×1.00';
-    addRise(valueText);
-    layoutValueText();
-
-    final note:FlxText = makeText(12, FlatTheme.TEXT_DIM);
-    note.text = '只影响这一首歌，进游戏时乘在谱面速度上';
-    note.setPosition(x, rowY + 46);
-    addRise(note);
-
-    resetBtn = makePlate(RESET_W, RESET_H, 8, FlatDialog.opaque(FlatTheme.RAISED));
-    resetBtn.setPosition(x, rowY + CONTENT_H - RESET_H);
-    addRise(resetBtn);
-
-    resetText = makeText(14, FlatTheme.TEXT_BODY);
-    resetText.text = '恢复默认速度';
-    addRise(resetText);
-    resetText.x = resetBtn.x + (RESET_W - measureText(resetText)) * 0.5;
-    resetText.y = resetBtn.y + 7;
-
-    applyValue();
-  }
-
-  function makeStepButton(x:Float, y:Float):FlxSprite
-  {
-    final btn:FlxSprite = makePlate(STEP_BUTTON_SIZE, STEP_BUTTON_SIZE, 8, FlatDialog.opaque(FlatTheme.RAISED));
-    btn.setPosition(x, y);
-    addRise(btn);
-    return btn;
-  }
-
-  function makeStepLabel(btn:FlxSprite, glyph:String):FlxText
-  {
-    final txt:FlxText = makeText(18, FlatTheme.TEXT);
-    txt.text = glyph;
-    addRise(txt);
-
-    txt.x = btn.x + (btn.width - measureText(txt)) * 0.5;
-    txt.y = btn.y + 4;
-    return txt;
-  }
-
-  /** `FlxText.width` 要等 `regenGraphic()`，量宽一律走 `textField.textWidth`。 */
-  function measureText(txt:FlxText):Float
-  {
-    return txt.textField.textWidth;
+    FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
   }
 
   // ------------------------------------------------------------------
-  // 数据
+  // 选项数据
   // ------------------------------------------------------------------
 
-  function currentValue():Float
+  function buildOptions():Void
   {
-    return Preferences.getSongScrollSpeed(songKey);
+    final key:String = songKey;
+
+    // 1. 滚动速度
+    addFloatOption(L10n.t('freeplay.ui_滚动速度_f74e45'), Preferences.NOTE_SPEED_MIN, Preferences.NOTE_SPEED_MAX,
+      Preferences.NOTE_SPEED_STEP, 2.0, 'X', 1.0, () -> Preferences.getSongScrollSpeed(key), v -> Preferences.setSongScrollSpeed(key, v, false));
+
+    // 2. 游戏速度（音频/谱面播放倍率）
+    addFloatOption(L10n.t('freeplay.ui_游戏速度_7c2a91'), Preferences.SONG_TIMESCALE_MIN, Preferences.SONG_TIMESCALE_MAX,
+      Preferences.SONG_TIMESCALE_STEP, 1.0, 'X', 1.0, () -> Preferences.getSongPlaybackRate(key), v -> Preferences.setSongPlaybackRate(key, v, false));
+
+    // 3. 滚动方向
+    addEnumOption(L10n.t('freeplay.ui_滚动方向_9e3f10'), ['', 'down', 'up'], [
+      L10n.t('freeplay.ui_跟随全局_0b71aa'),
+      L10n.t('options.ui_下落式_260e1b'),
+      L10n.t('freeplay.ui_上滚式_4f2bc8')
+    ], '', () -> Preferences.getSongScrollMode(key), v -> Preferences.setSongScrollMode(key, Std.string(v), false));
+
+    // 4. 生命回复倍率
+    addFloatOption(L10n.t('freeplay.ui_生命回复倍率_8d1c42'), Preferences.SONG_HEALTH_MULT_MIN, Preferences.SONG_HEALTH_MULT_MAX,
+      Preferences.SONG_HEALTH_MULT_STEP, 1.0, 'X', 1.0, () -> Preferences.getSongHealthGain(key), v -> Preferences.setSongHealthGain(key, v, false));
+
+    // 5. 生命扣除倍率
+    addFloatOption(L10n.t('freeplay.ui_生命扣除倍率_2ae6d0'), Preferences.SONG_HEALTH_MULT_MIN, Preferences.SONG_HEALTH_MULT_MAX,
+      Preferences.SONG_HEALTH_MULT_STEP, 1.0, 'X', 1.0, () -> Preferences.getSongHealthLoss(key), v -> Preferences.setSongHealthLoss(key, v, false));
+
+    // 6. 失误即死
+    addBoolOption(L10n.t('freeplay.ui_失误即死_5c9b77'), false, () -> Preferences.getSongInstakill(key), v -> Preferences.setSongInstakill(key, v, false));
+
+    // 7. 练习模式
+    addBoolOption(L10n.t('freeplay.ui_练习模式_3d0f5e'), false, () -> Preferences.getSongPractice(key), v -> Preferences.setSongPractice(key, v, false));
+
+    // 8. 自动游玩
+    addBoolOption(L10n.t('freeplay.ui_自动游玩_6b8e21'), false, () -> Preferences.getSongBotplay(key), v -> Preferences.setSongBotplay(key, v, false));
   }
 
-  /** 把当前值画到控件上（不叫 refresh，会跟 MusicBeatSubState.refresh 撞名）。 */
-  function applyValue():Void
+  function addFloatOption(label:String, minV:Float, maxV:Float, step:Float, holdSpeed:Float, suffix:String, defaultVal:Float,
+    getter:Void->Dynamic, setter:Dynamic->Void):Void
   {
-    if (valueText == null || minusBtn == null || plusBtn == null || resetBtn == null) return;
-
-    final value:Float = currentValue();
-
-    valueText.text = '×' + formatValue(value);
-    layoutValueText();
-
-    final canDown:Bool = value > Preferences.NOTE_SPEED_MIN + 0.001;
-    final canUp:Bool = value < Preferences.NOTE_SPEED_MAX - 0.001;
-
-    if (minusText != null) minusText.color = canDown ? FlatTheme.TEXT : FlatTheme.TEXT_DIM;
-    if (plusText != null) plusText.color = canUp ? FlatTheme.TEXT : FlatTheme.TEXT_DIM;
-
-    // 到顶/到底时把按钮压暗一档，比换底图省事（底图是缓存位图，换色等于再画一张）。
-    minusBtn.alpha = canDown ? 1.0 : 0.45;
-    plusBtn.alpha = canUp ? 1.0 : 0.45;
-
-    final isDefault:Bool = Math.abs(value - 1.0) < 0.0001;
-    resetBtn.alpha = isDefault ? 0.45 : 1.0;
-    if (resetText != null) resetText.color = isDefault ? FlatTheme.TEXT_DIM : FlatTheme.TEXT_BODY;
+    options.push({
+      label: label,
+      kind: 'float',
+      getValue: getter,
+      setValue: setter,
+      minV: minV,
+      maxV: maxV,
+      step: step,
+      holdSpeed: holdSpeed,
+      suffix: suffix,
+      defaultValue: defaultVal,
+      values: [],
+      labels: []
+    });
   }
 
-  function layoutValueText():Void
+  function addEnumOption(label:String, values:Array<String>, labels:Array<String>, defaultVal:String,
+    getter:Void->Dynamic, setter:Dynamic->Void):Void
   {
-    if (valueText == null || minusBtn == null || plusBtn == null) return;
+    options.push({
+      label: label,
+      kind: 'enum',
+      getValue: getter,
+      setValue: setter,
+      minV: 0,
+      maxV: 0,
+      step: 1,
+      holdSpeed: 0,
+      suffix: '',
+      defaultValue: defaultVal,
+      values: values,
+      labels: labels
+    });
+  }
 
-    final left:Float = minusBtn.x + STEP_BUTTON_SIZE + 6;
-    final right:Float = plusBtn.x - 6;
+  function addBoolOption(label:String, defaultVal:Bool, getter:Void->Dynamic, setter:Dynamic->Void):Void
+  {
+    options.push({
+      label: label,
+      kind: 'bool',
+      getValue: getter,
+      setValue: setter,
+      minV: 0,
+      maxV: 0,
+      step: 1,
+      holdSpeed: 0,
+      suffix: '',
+      defaultValue: defaultVal,
+      values: [],
+      labels: []
+    });
+  }
 
-    valueText.x = left + (right - left - measureText(valueText)) * 0.5;
-    valueText.y = minusBtn.y + 6;
+  function formatOptionValue(opt:SongOptionDef):String
+  {
+    final value:Dynamic = opt.getValue();
+    switch (opt.kind)
+    {
+      case 'float':
+        return formatValue(cast(value, Float)) + opt.suffix;
+      case 'enum':
+        final idx:Int = opt.values.indexOf(Std.string(value));
+        if (idx >= 0 && idx < opt.labels.length) return opt.labels[idx];
+        return opt.labels.length > 0 ? opt.labels[0] : '';
+      case 'bool':
+        return cast(value, Bool) ? L10n.t('options.ui_开启_cc42dd') : L10n.t('options.ui_关闭_b15d91');
+      default:
+        return Std.string(value);
+    }
   }
 
   inline function formatValue(value:Float):String
   {
-    final rounded:Float = Math.round(value * 100) / 100;
-    final text:String = Std.string(rounded);
-
-    // 1 → "1.00"，1.2 → "1.20"，保持宽度稳定，按钮不会因为位数变化左右抖。
+    final text:String = Std.string(FlxMath.roundDecimal(value, 2));
     final dot:Int = text.indexOf('.');
     if (dot < 0) return text + '.00';
-
     final decimals:Int = text.length - dot - 1;
     if (decimals == 0) return text + '00';
     if (decimals == 1) return text + '0';
     return text;
   }
 
-  /**
-   * 改一档。
-   *
-   * `persist = false`：连点的时候不写盘，等关掉弹窗再 flush 一次。
-   */
-  function step(delta:Float):Void
+  // ------------------------------------------------------------------
+  // 布局（仿 source-nf：一列大号文字 + 右侧紧贴的值）
+  // ------------------------------------------------------------------
+
+  function buildLayout():Void
   {
-    final before:Float = currentValue();
-    final after:Float = Preferences.setSongScrollSpeed(songKey, before + delta, false);
+    // 全屏黑色 0.6 遮罩（source-nf: bg.alpha = 0.6）。
+    overlay = new FlxSprite(0, 0);
+    overlay.makeGraphic(FlxG.width + 4, FlxG.height + 4, 0x99000000);
+    overlay.scrollFactor.set(0, 0);
+    overlay.active = false;
+    canvas.add(overlay);
 
-    // 已经顶到上下限：不写盘、不弹音效，免得连点时一直「咔咔」响。
-    if (Math.abs(after - before) < 0.0001) return;
+    // 顶部：极轻的标题与曲名。
+    headerText = makeText(0, 36, 30, TEXT_MAIN);
+    headerText.text = L10n.t('freeplay.ui_歌曲设置_2a7f31');
+    headerText.alpha = 0.92;
+    canvas.add(headerText);
+    headerText.x = Math.round((FlxG.width - measureText(headerText)) * 0.5);
 
-    applyValue();
+    subtitleText = makeText(0, 76, 18, TEXT_DIM);
+    subtitleText.text = songTitle;
+    canvas.add(subtitleText);
+    subtitleText.x = Math.round((FlxG.width - measureText(subtitleText)) * 0.5);
 
-    FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
+    final count:Int = options.length;
+    final top:Float = 118;
+    final bottom:Float = FlxG.height - 74;
+    rowPitch = Math.max(34, Math.min(58, (bottom - top) / Math.max(1, count)));
+    final fontSize:Int = Std.int(Math.max(20, Math.min(34, rowPitch * 0.56)));
+
+    // 先建文字，量出最长标签与最长值，整块居中。
+    optionLabels = [];
+    optionValues = [];
+    rowY = [];
+
+    var maxLabelW:Float = 0;
+    var maxValueW:Float = 0;
+    for (i in 0...count)
+    {
+      final opt:SongOptionDef = options[i];
+      final label:FlxText = makeText(0, 0, fontSize, TEXT_MAIN);
+      label.text = opt.label;
+      canvas.add(label);
+      optionLabels.push(label);
+
+      final value:FlxText = makeText(0, 0, fontSize, TEXT_MAIN);
+      value.text = formatOptionValue(opt);
+      canvas.add(value);
+      optionValues.push(value);
+
+      maxLabelW = Math.max(maxLabelW, measureText(label));
+      maxValueW = Math.max(maxValueW, measureText(value));
+    }
+
+    final gap:Float = Math.round(fontSize * 1.1);
+    final blockW:Float = maxLabelW + gap + maxValueW;
+    final labelX:Float = Math.max(60, Math.round((FlxG.width - blockW) * 0.5));
+    final valueX:Float = labelX + maxLabelW + gap;
+
+    final totalH:Float = (count - 1) * rowPitch;
+    final startY:Float = Math.round((top + bottom) * 0.5 - totalH * 0.5 - fontSize * 0.6);
+
+    for (i in 0...count)
+    {
+      final y:Float = startY + i * rowPitch;
+      rowY.push(y);
+      optionLabels[i].setPosition(labelX, y);
+      optionValues[i].setPosition(valueX, y);
+    }
+
+    rowLeft = labelX - 28;
+    rowRight = Math.min(FlxG.width - 24, Math.max(valueX + maxValueW + 60, FlxG.width * 0.78));
+
+    // 底部按键提示。
+    hintText = makeText(0, FlxG.height - 46, 15, TEXT_DIM);
+    hintText.text = L10n.t('freeplay.ui_上下选择左右调节确认切换_91a4c6');
+    canvas.add(hintText);
+    hintText.x = Math.round((FlxG.width - measureText(hintText)) * 0.5);
+
+    applyValues();
+  }
+
+  function makeText(x:Float, y:Float, size:Int, color:Int):FlxText
+  {
+    final txt:FlxText = new FlxText(x, y, 0, '', size);
+    txt.font = Paths.UI_FONT_PATH;
+    txt.color = color;
+    txt.scrollFactor.set(0, 0);
+    txt.active = false;
+    return txt;
+  }
+
+  function measureText(txt:FlxText):Float
+  {
+    if (txt == null) return 0;
+    final field = txt.textField;
+    if (field != null && field.textWidth > 0) return field.textWidth;
+    return txt.width;
+  }
+
+  function applyValues():Void
+  {
+    for (i in 0...options.length)
+    {
+      if (i >= optionValues.length) continue;
+      optionValues[i].text = formatOptionValue(options[i]);
+    }
+    refreshSelection();
+  }
+
+  function refreshSelection():Void
+  {
+    for (i in 0...optionLabels.length)
+    {
+      final selected:Bool = (i == curSelected);
+      final alpha:Float = selected ? 1.0 : 0.6;
+      if (optionLabels[i].alpha != alpha) optionLabels[i].alpha = alpha;
+      if (optionValues[i].alpha != alpha) optionValues[i].alpha = alpha;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 修改数值
+  // ------------------------------------------------------------------
+
+  function notifyChanged(playSound:Bool = true):Void
+  {
+    if (playSound) FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
     HapticUtil.vibrate(0, 0.01, 0.35);
-
     if (onChanged != null) onChanged();
   }
 
-  function resetToDefault():Void
+  function setFloatValue(opt:SongOptionDef, value:Float, playSound:Bool = true):Bool
   {
-    if (Math.abs(currentValue() - 1.0) < 0.0001) return;
+    if (value < opt.minV) value = opt.minV;
+    if (value > opt.maxV) value = opt.maxV;
+    value = Math.round(value / opt.step) * opt.step;
+    value = Math.round(value * 100) / 100;
 
-    Preferences.setSongScrollSpeed(songKey, 1.0, false);
-    applyValue();
+    final before:Float = cast(opt.getValue(), Float);
+    if (Math.abs(before - value) < 0.0001) return false;
 
+    opt.setValue(value);
+    applyValues();
+    notifyChanged(playSound);
+    return true;
+  }
+
+  function stepFloat(opt:SongOptionDef, dir:Int, playSound:Bool = true):Void
+  {
+    final before:Float = cast(opt.getValue(), Float);
+    setFloatValue(opt, before + dir * opt.step, playSound);
+    holdValue = cast(opt.getValue(), Float);
+  }
+
+  function cycleEnum(opt:SongOptionDef, dir:Int):Void
+  {
+    final len:Int = opt.values.length;
+    if (len <= 0) return;
+
+    var idx:Int = opt.values.indexOf(Std.string(opt.getValue()));
+    if (idx < 0) idx = 0;
+    idx = ((idx + dir) % len + len) % len;
+    opt.setValue(opt.values[idx]);
+    applyValues();
+    notifyChanged(true);
+  }
+
+  function toggleBool(opt:SongOptionDef):Void
+  {
+    final before:Bool = cast(opt.getValue(), Bool);
+    opt.setValue(!before);
+    applyValues();
+    notifyChanged(true);
+  }
+
+  function adjustOption(opt:SongOptionDef, dir:Int, playSound:Bool = true):Void
+  {
+    switch (opt.kind)
+    {
+      case 'float':
+        stepFloat(opt, dir, playSound);
+      case 'enum':
+        cycleEnum(opt, dir);
+      case 'bool':
+        toggleBool(opt);
+      default:
+    }
+  }
+
+  function resetAll():Void
+  {
+    for (opt in options)
+    {
+      switch (opt.kind)
+      {
+        case 'float':
+          opt.setValue(opt.defaultValue);
+        case 'enum':
+          opt.setValue(opt.defaultValue);
+        case 'bool':
+          opt.setValue(opt.defaultValue);
+        default:
+      }
+    }
+    holdDirection = 0;
+    holdTime = 0;
+    final current = options.length > 0 ? options[curSelected] : null;
+    if (current != null && current.kind == 'float') holdValue = cast(current.getValue(), Float);
+
+    applyValues();
     FunkinSound.playOnce(Paths.sound('cancelMenu'), 0.5);
     HapticUtil.vibrate(0, 0.02, 0.5);
-
     if (onChanged != null) onChanged();
+  }
+
+  // ------------------------------------------------------------------
+  // 生命周期
+  // ------------------------------------------------------------------
+
+  override function update(elapsed:Float):Void
+  {
+    super.update(elapsed);
+
+    openTime += elapsed;
+    if (openTime < INPUT_DELAY || closing) return;
+
+    if (controls.BACK)
+    {
+      dismiss();
+      return;
+    }
+
+    if (controls.RESET)
+    {
+      resetAll();
+      return;
+    }
+
+    if (controls.ACCEPT_P)
+    {
+      final opt:SongOptionDef = options[curSelected];
+      if (opt != null && opt.kind == 'bool') toggleBool(opt);
+      return;
+    }
+
+    if (handleSelectionInput()) return;
+    if (handleAdjustInput(elapsed)) return;
+    handlePointer();
+  }
+
+  function changeSelection(change:Int):Void
+  {
+    if (options.length == 0) return;
+    curSelected = ((curSelected + change) % options.length + options.length) % options.length;
+    holdDirection = 0;
+    holdTime = 0;
+    final opt:SongOptionDef = options[curSelected];
+    if (opt.kind == 'float') holdValue = cast(opt.getValue(), Float);
+    refreshSelection();
+    FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
+  }
+
+  function handleSelectionInput():Bool
+  {
+    if (controls.UI_UP_P)
+    {
+      changeSelection(-1);
+      return true;
+    }
+    if (controls.UI_DOWN_P)
+    {
+      changeSelection(1);
+      return true;
+    }
+    return false;
+  }
+
+  /** 仿 source-nf：浮点按下立刻 ±step；按住超过 0.5s 后以若干单位/秒连续滑动并取整。 */
+  function handleAdjustInput(elapsed:Float):Bool
+  {
+    final opt:SongOptionDef = options[curSelected];
+    if (opt == null) return false;
+
+    final leftHeld:Bool = controls.UI_LEFT;
+    final rightHeld:Bool = controls.UI_RIGHT;
+    final leftPressed:Bool = controls.UI_LEFT_P;
+    final rightPressed:Bool = controls.UI_RIGHT_P;
+
+    if (!leftHeld && !rightHeld)
+    {
+      if (holdDirection != 0)
+      {
+        if (opt.kind == 'float' && holdTime > HOLD_DELAY) FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
+        holdDirection = 0;
+        holdTime = 0;
+        if (opt.kind == 'float') holdValue = cast(opt.getValue(), Float);
+      }
+      return false;
+    }
+
+    final dir:Int = leftHeld ? -1 : 1;
+
+    switch (opt.kind)
+    {
+      case 'float':
+        if (leftPressed || rightPressed || holdDirection != dir)
+        {
+          holdDirection = dir;
+          holdTime = 0;
+          holdValue = cast(opt.getValue(), Float);
+          stepFloat(opt, dir, true);
+          return true;
+        }
+
+        holdTime += elapsed;
+        if (holdTime > HOLD_DELAY)
+        {
+          holdValue += dir * opt.holdSpeed * elapsed;
+          if (holdValue < opt.minV) holdValue = opt.minV;
+          if (holdValue > opt.maxV) holdValue = opt.maxV;
+          final quantized:Float = Math.round(Math.round(holdValue / opt.step) * opt.step * 100) / 100;
+          setFloatValue(opt, quantized, false);
+        }
+        return true;
+
+      case 'enum':
+        if (leftPressed || rightPressed) cycleEnum(opt, dir);
+        return true;
+
+      case 'bool':
+        if (leftPressed || rightPressed) toggleBool(opt);
+        return true;
+
+      default:
+        return true;
+    }
+  }
+
+  function pointerX():Float
+  {
+    return TouchUtil.touch != null ? TouchUtil.touch.x : FlxG.mouse.x;
+  }
+
+  function pointerY():Float
+  {
+    return TouchUtil.touch != null ? TouchUtil.touch.y : FlxG.mouse.y;
+  }
+
+  function rowAt(x:Float, y:Float):Int
+  {
+    if (x < rowLeft || x > rowRight) return -1;
+    for (i in 0...rowY.length)
+    {
+      final top:Float = rowY[i] - rowPitch * 0.15;
+      if (y >= top && y <= top + rowPitch) return i;
+    }
+    return -1;
+  }
+
+  function handlePointer():Void
+  {
+    if (popupCam == null) return;
+
+    // 滚轮：上下切换选中行。
+    if (FlxG.mouse.wheel != 0)
+    {
+      changeSelection(FlxG.mouse.wheel > 0 ? -1 : 1);
+      return;
+    }
+
+    if (!TouchUtil.pressAction()) return;
+
+    final x:Float = pointerX();
+    final y:Float = pointerY();
+    final hit:Int = rowAt(x, y);
+
+    if (hit >= 0)
+    {
+      final changedRow:Bool = (hit != curSelected);
+      if (changedRow)
+      {
+        curSelected = hit;
+        holdDirection = 0;
+        holdTime = 0;
+        refreshSelection();
+        FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
+      }
+
+      final opt:SongOptionDef = options[hit];
+      switch (opt.kind)
+      {
+        case 'bool':
+          toggleBool(opt);
+        case 'enum':
+          cycleEnum(opt, 1);
+        case 'float':
+          // 点行左半减、右半加（行本身很宽，取标签区/数值区中线偏右一点）。
+          final mid:Float = (rowLeft + rowRight) * 0.5;
+          final dir:Int = x < mid ? -1 : 1;
+          stepFloat(opt, dir, true);
+        default:
+      }
+      return;
+    }
+
+    // 点击行外关闭。
+    dismiss();
+  }
+
+  function dismiss():Void
+  {
+    if (closing) return;
+    closing = true;
+
+    Preferences.flushSongSettings();
+    FunkinSound.playOnce(Paths.sound('cancelMenu'), 0.4);
+
+    FlxTween.tween(canvas, {alpha: 0}, 0.12, {
+      ease: FlxEase.quadIn,
+      onComplete: (_) -> close()
+    });
   }
 
   override function close():Void
   {
-    Preferences.flushSongScrollSpeeds();
+    releaseCamera();
     super.close();
   }
 
-  // ------------------------------------------------------------------
-  // 输入
-  // ------------------------------------------------------------------
-
-  override function handleCustomKeyboard():Bool
+  override function destroy():Void
   {
-    final leftPressed:Bool = controls.UI_LEFT_P;
-    final rightPressed:Bool = controls.UI_RIGHT_P;
-
-    if (leftPressed || rightPressed)
-    {
-      holdDirection = leftPressed ? -1 : 1;
-      holdTimer = 0;
-      step(holdDirection * Preferences.NOTE_SPEED_STEP);
-      return true;
-    }
-
-    final leftHeld:Bool = controls.UI_LEFT && holdDirection == -1;
-    final rightHeld:Bool = controls.UI_RIGHT && holdDirection == 1;
-
-    if (!leftHeld && !rightHeld)
-    {
-      holdDirection = 0;
-      holdTimer = 0;
-      return false;
-    }
-
-    holdTimer += FlxG.elapsed;
-    if (holdTimer < HOLD_DELAY) return true;
-
-    // 按住后每 `HOLD_REPEAT` 秒走一档；用取余而不是累减，掉帧时也不会连跳好几档。
-    if (holdTimer - HOLD_DELAY >= HOLD_REPEAT) holdTimer = HOLD_DELAY;
-    step(holdDirection * Preferences.NOTE_SPEED_STEP);
-    return true;
+    releaseCamera();
+    super.destroy();
   }
 
-  override function handleCustomPointer():Bool
+  function releaseCamera():Void
   {
-    if (!TouchUtil.pressAction()) return false;
-
-    // 三个按钮只画在弹窗相机上，判定也必须用同一台相机 —— 传 `FlxG.camera` 会差着
-    // 一个相机的位置和缩放，基本点不中。
-    if (minusBtn != null && TouchUtil.overlaps(minusBtn, dialogCamera()))
-    {
-      step(-Preferences.NOTE_SPEED_STEP);
-      return true;
-    }
-
-    if (plusBtn != null && TouchUtil.overlaps(plusBtn, dialogCamera()))
-    {
-      step(Preferences.NOTE_SPEED_STEP);
-      return true;
-    }
-
-    if (resetBtn != null && TouchUtil.overlaps(resetBtn, dialogCamera()))
-    {
-      resetToDefault();
-      return true;
-    }
-
-    return false;
+    if (popupCam == null) return;
+    FlxG.cameras.remove(popupCam);
+    popupCam = null;
+    cameras = null;
   }
+}
+
+typedef SongOptionDef =
+{
+  var label:String;
+  /** `float` / `enum` / `bool` */
+  var kind:String;
+  var getValue:Void->Dynamic;
+  var setValue:Dynamic->Void;
+  var minV:Float;
+  var maxV:Float;
+  var step:Float;
+  var holdSpeed:Float;
+  var suffix:String;
+  var defaultValue:Dynamic;
+  var values:Array<String>;
+  var labels:Array<String>;
 }

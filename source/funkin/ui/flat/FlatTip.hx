@@ -60,6 +60,17 @@ class FlatTip extends FlxTypedGroup<FlxSprite>
   static var hoverComp:Null<Component> = null;
   static var hoverTime:Float = 0;
 
+  /// 当前鼠标悬停行的说明文本（供设置页底部解释条实时读取；空串表示没停在选项上）。
+  static var currentText:String = '';
+
+  /// 为 true 时不弹悬浮小卡片，只保留 `currentText`（设置页仿 source-nf，说明统一走底部条）。
+  public static var suppressTooltip:Bool = false;
+
+  public static function hoveredText():String
+  {
+    return currentText;
+  }
+
   var bg:FlxSprite;
   var label:FlxText;
 
@@ -167,6 +178,7 @@ class FlatTip extends FlxTypedGroup<FlxSprite>
     if (!enabled)
     {
       resetHover();
+      currentText = '';
       tip.hideTip();
       return;
     }
@@ -199,9 +211,13 @@ class FlatTip extends FlxTypedGroup<FlxSprite>
     if (hit == null)
     {
       resetHover();
+      currentText = '';
       tip.hideTip();
       return;
     }
+
+    // 底部解释条立刻跟着悬停行切换；悬浮小卡片仍保留 0.16s 防抖。
+    currentText = hit.text;
 
     // 悬停要停留一小会儿再弹：鼠标快速扫过整列时不会一路闪出提示。
     if (hit.comp != hoverComp)
@@ -212,6 +228,11 @@ class FlatTip extends FlxTypedGroup<FlxSprite>
     }
 
     hoverTime += FlxG.elapsed;
+    if (suppressTooltip)
+    {
+      tip.hideTip();
+      return;
+    }
     if (hoverTime < HOVER_DELAY) return;
 
     tip.showFor(hit.text, hit.comp);
@@ -221,6 +242,7 @@ class FlatTip extends FlxTypedGroup<FlxSprite>
   {
     hoverComp = null;
     hoverTime = 0;
+    currentText = '';
   }
 
   /**

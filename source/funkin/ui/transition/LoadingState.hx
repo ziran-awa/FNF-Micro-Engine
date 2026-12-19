@@ -2,6 +2,7 @@ package funkin.ui.transition;
 
 import funkin.data.notestyle.NoteStyleRegistry;
 import flixel.FlxSprite;
+import flixel.graphics.FlxGraphic;
 import flixel.math.FlxMath;
 import flixel.text.FlxText;
 import flixel.tweens.FlxEase;
@@ -9,6 +10,8 @@ import flixel.tweens.FlxTween;
 import flixel.util.FlxTimer;
 import flixel.util.typeLimit.NextState;
 import funkin.graphics.FunkinSprite;
+import funkin.util.L10n;
+import openfl.display.BitmapData;
 import funkin.graphics.shaders.ScreenWipeShader;
 import funkin.play.PlayState;
 import funkin.play.PlayStatePlaylist;
@@ -44,8 +47,10 @@ class LoadingState extends MusicBeatSubState
   static inline final BAR_HEIGHT:Int = 10;
   /// 进度条前沿圆角滑块的宽度。
   static inline final KNOB_W:Int = 35;
-  /// 右上角旋转图标的目标高度。
-  static inline final ICON_SIZE:Int = 48;
+  /// 加载旋转动画（CSS `.loading-1`：30×30、2px 黑环、top 透明、0.75s 一圈）。
+  static inline final SPINNER_SIZE:Int = 30;
+  static inline final SPINNER_THICKNESS:Float = 2;
+  static inline final SPINNER_PERIOD:Float = 0.75;
   /// 加载完成后停留一小会儿再切走，让进度条真正走满。
   static inline final COMPLETE_DELAY:Float = 0.1;
 
@@ -95,21 +100,43 @@ class LoadingState extends MusicBeatSubState
 
   override function create():Void
   {
-    // 整屏底色：沿用扁平 UI 的主题底色，和设置页/弹窗是同一套视觉语言。
-    var bg:FunkinSprite = new FunkinSprite().makeSolidColor(FlxG.width, FlxG.height, 0xFF000000 | (FlatTheme.BG & 0xFFFFFF));
+    // 全屏背景：funkay.png 按 cover 方式铺满（保持比例裁切），不再用纯色底。
+    final bg:FunkinSprite = FunkinSprite.create('funkay');
+    bg.antialiasing = true;
+    final coverScale:Float = Math.max(FlxG.width / Math.max(1, bg.frameWidth), FlxG.height / Math.max(1, bg.frameHeight));
+    bg.scale.set(coverScale, coverScale);
+    bg.updateHitbox();
+    bg.x = (FlxG.width - bg.width) * 0.5;
+    bg.y = (FlxG.height - bg.height) * 0.5;
     bg.scrollFactor.set();
+    bg.alpha = 0;
     add(bg);
+    FlxTween.tween(bg, {alpha: 1}, 0.35, {ease: FlxEase.quadOut});
 
-    // 右上角旋转图标（novaflare LoadingState 的 `loadIcon`）。
-    final icon:FlxSprite = FunkinSprite.create('funkay');
-    icon.antialiasing = true;
-    icon.setGraphicSize(0, ICON_SIZE);
-    icon.updateHitbox();
-    icon.scrollFactor.set();
-    icon.x = FlxG.width - icon.width - 14;
-    icon.y = 14;
-    add(icon);
-    loadIcon = icon;
+    // 背景上压一层很淡的暗角，保证底部的进度/百分比文字看得清。
+    final scrim:FunkinSprite = new FunkinSprite().makeSolidColor(FlxG.width, FlxG.height, 0x40000000);
+    scrim.scrollFactor.set();
+    add(scrim);
+
+    // 加载旋转动画：把 CSS `.loading-1` 的圆环（2px 黑环、顶部一象限透明）转成位图，
+    // 每帧按 360° / 0.75s = 480°/s 线性旋转。
+    final spinner:FlxSprite = new FlxSprite(0, 0, makeSpinnerGraphic());
+    spinner.x = Math.round(FlxG.width * 0.5 - SPINNER_SIZE * 0.5);
+    spinner.y = Math.round(FlxG.height * 0.42 - SPINNER_SIZE * 0.5);
+    spinner.scrollFactor.set();
+    add(spinner);
+    loadIcon = spinner;
+
+    final loadingText:FlxText = makeLoadText(18, 0xFFFFFFFF, 'center');
+    loadingText.text = L10n.t('loading.ui_加载中_b4d2a1');
+    loadingText.borderStyle = flixel.text.FlxTextBorderStyle.OUTLINE;
+    loadingText.borderColor = 0xCC000000;
+    loadingText.borderSize = 2;
+    loadingText.fieldWidth = FlxG.width;
+    loadingText.alignment = flixel.text.FlxText.FlxTextAlign.CENTER;
+    loadingText.x = 0;
+    loadingText.y = Math.round(FlxG.height * 0.42 + SPINNER_SIZE * 0.5 + 12);
+    add(loadingText);
 
     // 底部进度条：半透明黑轨 + 白色进度 + 前沿圆角滑块。
     final track:FunkinSprite = new FunkinSprite(0, FlxG.height - BAR_HEIGHT).makeSolidColor(FlxG.width, BAR_HEIGHT, 0xFF000000);
@@ -423,8 +450,8 @@ class LoadingState extends MusicBeatSubState
   {
     super.update(elapsed);
 
-    // 图标匀速旋转（novaflare 每帧 +1.5°，这里按秒算）。
-    if (loadIcon != null) loadIcon.angle = (loadIcon.angle + 90 * elapsed) % 360;
+    // CSS `animation: loading-1 infinite 0.75s linear;` → 360° / 0.75s 线性旋转。
+    if (loadIcon != null) loadIcon.angle = (loadIcon.angle + (360 / SPINNER_PERIOD) * elapsed) % 360;
 
     // 进度 = 已完成项 / 总项（`numRemaining` 会随着加载完成递减）。
     if (callbacks != null && callbacks.length > 0)
@@ -474,6 +501,56 @@ class LoadingState extends MusicBeatSubState
     }
   }
 
+  /**
+   * 生成 CSS `.loading-1` 风格的圆环位图：
+   * `border: 2px solid #000; border-top-color: transparent; border-radius: 100%`。
+   *
+   * 边框按圆环等分为四个 90° 象限（由两条 45° 对角线切开），顶部象限留空；
+   * 用 3×3 超采样让 2px 的细环边缘不发锯齿。
+   */
+  static function makeSpinnerGraphic():FlxGraphic
+  {
+    final size:Int = SPINNER_SIZE;
+    final bitmap:BitmapData = new BitmapData(size, size, true, 0x00000000);
+    final cx:Float = size * 0.5;
+    final cy:Float = size * 0.5;
+    final rOuter:Float = size * 0.5;
+    final rInner:Float = rOuter - SPINNER_THICKNESS;
+    final colorRGB:Int = 0x000000;
+
+    for (py in 0...size)
+    {
+      for (px in 0...size)
+      {
+        var hits:Int = 0;
+        for (sy in 0...3)
+        {
+          for (sx in 0...3)
+          {
+            final fx:Float = px + (sx + 0.5) / 3.0;
+            final fy:Float = py + (sy + 0.5) / 3.0;
+            final dx:Float = fx - cx;
+            final dy:Float = fy - cy;
+            final dist:Float = Math.sqrt(dx * dx + dy * dy);
+            if (dist > rOuter || dist < rInner) continue;
+
+            // border-top-color: transparent → 顶部象限（dy < 0 且 |dy| >= |dx|）不画。
+            if (dy < 0 && Math.abs(dy) >= Math.abs(dx)) continue;
+            hits++;
+          }
+        }
+
+        if (hits == 0) continue;
+        final alpha:Int = Std.int(hits / 9.0 * 255);
+        bitmap.setPixel32(px, py, (alpha << 24) | colorRGB);
+      }
+    }
+
+    final graphic:FlxGraphic = FlxGraphic.fromBitmapData(bitmap, false, 'loading-spinner');
+    if (graphic != null) graphic.persist = true;
+    return graphic;
+  }
+
   function makeLoadText(size:Int, color:Int, align:String):FlxText
   {
     final text:FlxText = new FlxText(0, 0, 320, '', size);
@@ -497,7 +574,7 @@ class LoadingState extends MusicBeatSubState
       if (raw != null)
       {
         final lines:Array<String> = raw.split('\n').map(line -> line.split('\r').join('').trim()).filter(line -> line.length > 0);
-        if (lines.length > 0) return 'Tags: ' + lines[FlxG.random.int(0, lines.length - 1)];
+        if (lines.length > 0) return L10n.t('loading.ui_标签_7a3c1f') + lines[FlxG.random.int(0, lines.length - 1)];
       }
     }
     catch (e:Dynamic) {}
@@ -640,18 +717,17 @@ class LoadingState extends MusicBeatSubState
 
     if (funkin.ui.FullScreenScaleMode.instance != null) funkin.ui.FullScreenScaleMode.instance.onMeasurePostAwait();
 
+    // 仿 NovaFlare：按歌曲来源/引擎模式直接选择 PlayState 类（PlayState 或 CodenamePlayState）。
     var playStateCtor:() -> PlayState = function()
     {
-      return new PlayState(params);
+      return funkin.system.EngineMode.createPlayState(params);
     };
 
     if (onConstruct != null)
     {
       playStateCtor = function()
       {
-        var result = new PlayState(params);
-        onConstruct(result);
-        return result;
+        return funkin.system.EngineMode.createPlayState(params, onConstruct);
       };
     }
 

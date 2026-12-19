@@ -25,6 +25,7 @@ import funkin.modding.ModRegistry;
 import funkin.modding.PolymodHandler;
 import funkin.save.Save;
 import lime.system.System;
+import lime.ui.Window;
 import funkin.ui.AtlasText.AtlasFont;
 import funkin.ui.Codex;
 import funkin.ui.Page;
@@ -54,6 +55,7 @@ import haxe.ui.events.MouseEvent;
 import haxe.ui.events.UIEvent;
 import funkin.ui.flat.FlatNavItem;
 import funkin.ui.flat.FlatScroll;
+import funkin.ui.flat.FlatTip;
 import funkin.ui.flat.FlatUI;
 import funkin.ui.flat.FlatUIState;
 import lime.ui.WindowVSyncMode;
@@ -91,6 +93,29 @@ class OptionsState extends FlatUIState
   var legacyModOptionsBackdrop:Null<FlxSprite> = null;
   var legacyModOptionsHint:Null<FlxText> = null;
   var legacyModOptionsPages:Array<Page<OptionsMenuPageName>> = [];
+
+  /// 底部选项解释条（仿 source-nf：悬停选项时在底栏显示完整说明）。
+  var optionDescText:Null<FlxText> = null;
+  var lastOptionDescText:String = '';
+
+  // ---- source-nf 风格顶栏搜索 / 重置 / 侧栏折叠 ----
+  var searchBox:Null<Box> = null;
+  var searchLabel:Null<Label> = null;
+  var searchQuery:String = '';
+  var searchFocused:Bool = false;
+  var sidebarMembersOpen:Bool = true;
+  var sidebarScrollHeight:Float = 0;
+
+  var resetBtn:Null<Button> = null;
+  var resetConfirmArmed:Bool = false;
+  var resetConfirmTimer:Float = 0;
+  var specialBtn:Null<Button> = null;
+
+  /// 当前页的「重置」回调（记录页面打开时的初始值，重置后重建页面）。
+  var pageResetActions:Array<Void->Void> = [];
+
+  /// 当前页各行的搜索文本（makeRow 注册，搜索时过滤不匹配的行）。
+  var rowSearchEntries:Array<{view:Component, text:String}> = [];
 
   /**
    * 侧栏容器与「mod 自定义页」按钮的宿主（mod 页面是运行期才注册的，需要能后加按钮）。
@@ -159,21 +184,36 @@ class OptionsState extends FlatUIState
     // 鼓点背景音。
     drumsBG = FunkinSound.load(Paths.music('offsetsLoop/drumsLoop'), 0, true, false, false, false);
 
-    // 背景（旧版同款 menuBG + HSV 偏色，压暗以突出 UI 文本）。
+    // 背景：菜单同款 menuBG（保持原色，铺满屏幕并等比放大），上面只压一层很淡的暗色保证文字可读。
     var menuBG:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menuBG'));
-    var hsvShader:HSVShader = new HSVShader(-0.6, 0.9, 3.6);
-    menuBG.shader = hsvShader;
-    menuBG.scale.set(1.1, 1.1);
+    menuBG.antialiasing = true;
+    menuBG.setGraphicSize(Std.int(FlxG.width * 1.1));
     menuBG.updateHitbox();
     menuBG.screenCenter();
     menuBG.scrollFactor.set();
     menuBG.zIndex = -100;
     add(menuBG);
 
+    final bgScrim:FlxSprite = new FlxSprite(0, 0);
+    bgScrim.makeGraphic(FlxG.width + 4, FlxG.height + 4, 0x33000000);
+    bgScrim.scrollFactor.set();
+    bgScrim.active = false;
+    bgScrim.zIndex = -90;
+    add(bgScrim);
+
+    // source-nf 三块深色半透明底板：左侧分组栏 / 右侧顶栏 / 底部说明栏（全部用 PNG 贴图）。
+    add(makeSkinBar(0, 0, SIDEBAR_WIDTH + 1, FlxG.height + 1, 'bar_bg'));
+    add(makeSkinBar(SIDEBAR_WIDTH, 0, FlxG.width - SIDEBAR_WIDTH + 1, BAR_HEIGHT + 1, 'bar_bg'));
+    add(makeSkinBar(0, FlxG.height - BAR_HEIGHT, FlxG.width + 1, BAR_HEIGHT + 1, 'down_bg'));
+
+    FlatTip.suppressTooltip = true;
+    listenSearchText(true);
+
     // HaxeUI 需要鼠标。
     Cursor.show();
 
     buildUI();
+    buildOptionDescBar();
 
     // ---- 旧版菜单兼容层（不加入显示列表，仅供 mod 脚本挂接） ----
     optionsCodex = new Codex<OptionsMenuPageName>(Options);
@@ -266,10 +306,30 @@ class OptionsState extends FlatUIState
   static function get_UI_TEXT_DIM():Int return FlatUI.TEXT_DIM;
   static function get_UI_TEXT_BODY():Int return FlatUI.TEXT_BODY;
 
-  /// 侧栏宽度与行高：去掉图标后靠行高与字号撑出体量，一屏约 8 个分类，其余靠滚动。
-  static inline final SIDEBAR_WIDTH:Float = 288;
-  static inline final SIDEBAR_SLOT:Float = 62;
-  static inline final SIDEBAR_ROW:Float = 58;
+  /// 分类栏尺寸：仿 source-nf 左侧分组栏（20% 屏宽、深色半透明底、顶部组名 + 底部返回）。
+  static inline final SIDEBAR_FRACTION:Float = 0.2;
+  static inline final BAR_FRACTION:Float = 0.1;
+
+  static var SIDEBAR_WIDTH(get, never):Float;
+
+  static inline function get_SIDEBAR_WIDTH():Float
+  {
+    return Math.round(FlxG.width * SIDEBAR_FRACTION);
+  }
+
+  static var BAR_HEIGHT(get, never):Float;
+
+  static inline function get_BAR_HEIGHT():Float
+  {
+    return Math.round(FlxG.height * BAR_FRACTION);
+  }
+
+  static inline final SIDEBAR_SLOT:Float = 48;
+  static inline final SIDEBAR_ROW:Float = 44;
+
+  /// source-nf 的主色（深紫灰）：侧栏/顶栏/底栏/分类卡片底色。
+  static inline final NF_MAIN_COLOR:Int = 0x24232C;
+  static inline final NF_PANEL_OPACITY:Float = 0.78;
 
   /// 枚举下拉框的尺寸。默认控件按内容量宽高，中文长选项会被截断、弹出层一行只有 28px，
   /// 1080p / 手机上都小得看不清 —— 统一在这里定，所有 `addEnumRow` 调用点一次改完。
@@ -287,71 +347,205 @@ class OptionsState extends FlatUIState
     applyFont(root);
     // 全局基准字号：未显式设置 fontSize 的控件（复选框/滑块/下拉框/按钮等）从此级联。
     root.customStyle.fontSize = UI_FONT_SIZE;
-    // 整屏压一层暗底：背景图不再干扰阅读，侧栏文字在任何地图上都保持对比度。
-    // Win11 的窗口底是不透明的，0.86 会透出后面的游戏画面（「微微透明」的来源之一）。
+    // 根容器完全透明，让下面的 menuBG 透出来（面板/行各自带半透明底色，见 FlatUI.panel/row）。
     root.customStyle.backgroundColor = FlatUI.BG;
-    root.customStyle.backgroundOpacity = 1.0;
+    root.customStyle.backgroundOpacity = 0.0;
 
-    var layout:VBox = new VBox();
+    // source-nf 式布局：左侧整高分组栏（顶部组名 + 可折叠成员 + 底部返回），
+    // 右侧 = 顶栏（搜索 + 重置） + 中间分类卡片 + 底栏（说明文字 + 清除数据按钮）。
+    final sidebarW:Float = SIDEBAR_WIDTH;
+    final barH:Float = BAR_HEIGHT;
+    final rightW:Float = FlxG.width - sidebarW;
+
+    var layout:HBox = new HBox();
     layout.percentWidth = 100;
     layout.percentHeight = 100;
-    layout.padding = 22;
-    layout.verticalSpacing = 14;
+    layout.padding = 0;
+    layout.horizontalSpacing = 0;
     applyFont(layout);
     root.addComponent(layout);
 
-    // ---- 顶栏：只有标题和返回，没有色块、没有分隔线 ----
-    var header:HBox = new HBox();
-    header.percentWidth = 100;
-    applyFont(header);
-    layout.addComponent(header);
+    // ---- 左侧分组栏 ----
+    var sidebar:VBox = new VBox();
+    sidebar.width = sidebarW;
+    sidebar.height = FlxG.height;
+    sidebar.padding = 0;
+    sidebar.verticalSpacing = 0;
+    applyFont(sidebar);
+    layout.addComponent(sidebar);
 
-    var title:Label = new Label();
-    title.text = L10n.t('options.ui_设置_e366cc');
-    title.fontSize = 28;
-    title.customStyle.fontBold = true;
-    title.color = 0xFFFFFF;
-    title.verticalAlign = 'center';
-    applyFont(title);
-    header.addComponent(title);
+    // 组头（仿 NaviGroup）：主题色竖条 + 组名 + 折叠箭头。
+    var groupHeader:HBox = new HBox();
+    groupHeader.width = sidebarW;
+    groupHeader.height = barH;
+    groupHeader.paddingLeft = 18;
+    groupHeader.paddingRight = 12;
+    groupHeader.horizontalSpacing = 10;
+    applyFont(groupHeader);
+    sidebar.addComponent(groupHeader);
 
-    var spacer:Box = new Box();
-    spacer.percentWidth = 100;
-    applyFont(spacer);
-    header.addComponent(spacer);
+    var groupStripe:Box = new Box();
+    groupStripe.width = 5;
+    groupStripe.height = Math.round(barH * 0.42);
+    groupStripe.verticalAlign = 'center';
+    FlatUI.applySkin(groupStripe, 'accent_bar');
+    applyFont(groupStripe);
+    groupHeader.addComponent(groupStripe);
 
-    var backButton:Button = makeFlatButton(L10n.t('options.ui_返回ESC_554497'), false);
+    var groupTitle:Label = FlatUI.caption(L10n.t('options.ui_设置_e366cc'), 22, FlatUI.TEXT);
+    groupTitle.customStyle.fontBold = true;
+    groupTitle.verticalAlign = 'center';
+    applyFont(groupTitle);
+    groupHeader.addComponent(groupTitle);
+
+    var groupArrowSpacer:Box = FlatUI.stretch();
+    groupHeader.addComponent(groupArrowSpacer);
+
+    var groupArrow:Label = FlatUI.caption('▾', 20, FlatUI.ACCENT);
+    groupArrow.verticalAlign = 'center';
+    applyFont(groupArrow);
+    groupHeader.addComponent(groupArrow);
+
+    // 成员列表（仿 NaviMember）：默认展开，点击组头折叠/展开。
+    sidebarScroll = new FlatScroll();
+    sidebarScroll.slotHeight = SIDEBAR_SLOT;
+    sidebarScroll.width = sidebarW;
+    sidebarScrollHeight = FlxG.height - barH * 2;
+    sidebarScroll.height = sidebarScrollHeight;
+    sidebar.addComponent(sidebarScroll);
+
+    groupHeader.onClick = function(_:MouseEvent)
+    {
+      sidebarMembersOpen = !sidebarMembersOpen;
+      sidebarScroll.visible = sidebarMembersOpen;
+      if (sidebarScroll.visible) sidebarScroll.height = sidebarScrollHeight;
+      groupArrow.text = sidebarMembersOpen ? '▾' : '▸';
+      FlatUI.repaint(groupArrow);
+    };
+
+    // 底部返回按钮（仿 GeneralBack，占侧栏底部 10% 高）。
+    var backButton:Button = makeNfBarButton(L10n.t('freeplay.ui_返回_5f4112'), 22);
+    backButton.width = sidebarW;
+    backButton.height = barH;
+    backButton.horizontalAlign = 'center';
     backButton.verticalAlign = 'center';
+    backButton.customStyle.borderRadius = 0;
     backButton.onClick = function(_:MouseEvent)
     {
       exitToMainMenu();
     };
-    header.addComponent(backButton);
+    sidebar.addComponent(backButton);
 
-    // ---- 主体：左侧分类导航 + 右侧内容面板 ----
-    var body:HBox = new HBox();
-    body.percentWidth = 100;
-    body.percentHeight = 100;
-    body.horizontalSpacing = 18;
-    applyFont(body);
-    layout.addComponent(body);
+    // ---- 右侧区域 ----
+    var right:VBox = new VBox();
+    right.width = rightW;
+    right.height = FlxG.height;
+    right.padding = 0;
+    right.verticalSpacing = 0;
+    applyFont(right);
+    layout.addComponent(right);
 
-    // 侧栏每项是一块带底色的圆角卡片（参考 Android 设置的分组列表）。
-    // 分类加上 mod 注册的页面后一屏放不下，所以侧栏本身也是一个等槽滚动列表。
-    sidebarScroll = new FlatScroll();
-    sidebarScroll.slotHeight = SIDEBAR_SLOT;
-    sidebarScroll.width = SIDEBAR_WIDTH;
-    body.addComponent(sidebarScroll);
+    // 顶栏（仿 specBG + SearchButton + ResetButton）
+    final sidePad:Float = Math.round(FlxG.width * 0.02);
+    final topRowH:Float = Math.round(barH * 0.6);
+    final searchW:Float = Math.round(rightW * 0.5);
+    final resetW:Float = rightW - sidePad * 2 - searchW - 12;
+
+    var topBar:HBox = new HBox();
+    topBar.width = rightW;
+    topBar.height = barH;
+    topBar.paddingLeft = sidePad;
+    topBar.paddingRight = sidePad;
+    topBar.paddingTop = Math.round((barH - topRowH) * 0.5);
+    topBar.paddingBottom = Math.round((barH - topRowH) * 0.5);
+    topBar.horizontalSpacing = 12;
+    applyFont(topBar);
+    right.addComponent(topBar);
+
+    searchBox = new HBox();
+    searchBox.width = searchW;
+    searchBox.height = topRowH;
+    searchBox.paddingLeft = 16;
+    searchBox.paddingRight = 16;
+    FlatUI.applySkin(searchBox, 'search', 16, 16, 48, 28);
+    applyFont(searchBox);
+    searchBox.onClick = function(_:MouseEvent)
+    {
+      searchFocused = true;
+      updateSearchLabel();
+    };
+    topBar.addComponent(searchBox);
+
+    searchLabel = FlatUI.caption(L10n.t('options.ui_搜索设置_3fa1b6'), 18, 0xFFFFFF);
+    searchLabel.percentWidth = 100;
+    searchLabel.verticalAlign = 'center';
+    applyFont(searchLabel);
+    searchBox.addComponent(searchLabel);
+
+    resetBtn = makeNfBarButton(L10n.t('options.ui_重置_8c2d14'), 20);
+    resetBtn.width = resetW;
+    resetBtn.height = topRowH;
+    resetBtn.horizontalAlign = 'center';
+    resetBtn.verticalAlign = 'center';
+    FlatUI.applySkin(resetBtn, 'button', 12, 12, 52, 24);
+    applyFont(resetBtn);
+    resetBtn.onClick = function(_:MouseEvent)
+    {
+      onResetButtonClicked();
+    };
+    applyFont(resetBtn);
+    topBar.addComponent(resetBtn);
+
+    // 中间内容卡片（仿 OptionCata：深色半透明圆角卡片 + 2% 左右留白）
+    final midH:Float = FlxG.height - barH * 2;
+    var contentWrap:HBox = new HBox();
+    contentWrap.width = rightW;
+    contentWrap.height = midH;
+    contentWrap.paddingLeft = sidePad;
+    contentWrap.paddingRight = sidePad;
+    contentWrap.paddingTop = 10;
+    contentWrap.paddingBottom = 10;
+    applyFont(contentWrap);
+    right.addComponent(contentWrap);
 
     pageContainer = FlatUI.panel();
-    pageContainer.paddingLeft = 14;
-    pageContainer.paddingRight = 14;
-    pageContainer.paddingTop = 12;
-    pageContainer.paddingBottom = 12;
+    pageContainer.paddingLeft = 18;
+    pageContainer.paddingRight = 18;
+    pageContainer.paddingTop = 14;
+    pageContainer.paddingBottom = 14;
     applyFont(pageContainer);
-    body.addComponent(pageContainer);
+    contentWrap.addComponent(pageContainer);
 
-    // ---- 分类按钮 ----
+    // 底栏右侧的「清除数据」功能按钮（仿 source-nf 右下角 Special Function）。
+    var bottomBar:HBox = new HBox();
+    bottomBar.width = rightW;
+    bottomBar.height = barH;
+    bottomBar.paddingRight = sidePad;
+    bottomBar.paddingLeft = sidePad;
+    bottomBar.paddingTop = Math.round((barH - topRowH) * 0.5);
+    bottomBar.paddingBottom = Math.round((barH - topRowH) * 0.5);
+    applyFont(bottomBar);
+    right.addComponent(bottomBar);
+
+    bottomBar.addComponent(FlatUI.stretch());
+
+    specialBtn = makeNfBarButton(L10n.t('options.ui_清除数据_d81f0b'), 17);
+    specialBtn.width = Math.round(FlxG.width * 0.15);
+    specialBtn.height = topRowH;
+    specialBtn.horizontalAlign = 'center';
+    specialBtn.verticalAlign = 'center';
+    FlatUI.applySkin(specialBtn, 'button', 12, 12, 52, 24);
+    applyFont(specialBtn);
+    specialBtn.onClick = function(_:MouseEvent)
+    {
+      clearDataPrompt();
+    };
+    applyFont(specialBtn);
+    bottomBar.addComponent(specialBtn);
+
+    updateSearchLabel();
+
+    // ---- 分类按钮（仿 source-nf 的 NaviMember 列表；返回与清除数据已移到上下栏/底栏） ----
     addCategory('preferences', L10n.t('options.ui_偏好设置_074629'));
     addCategory('graphics', L10n.t('options.ui_图形_9be72b'));
     addCategory('audio', L10n.t('options.ui_音频_726dd5'));
@@ -374,26 +568,29 @@ class OptionsState extends FlatUIState
     #end
     addCategory('mystery', L10n.t('options.ui_作弊码_e31b3b'));
 
-    // 存档数据：只给「清除数据」确认框（与旧版一致）。
-    var hasMultipleSaveDataOptions:Bool = false;
-    if (hasMultipleSaveDataOptions)
-    {
-      addCategory('saveData', L10n.t('options.ui_保存数据设置_4567cb'));
-    }
-    else
-    {
-      addCategory('clearData', L10n.t('options.ui_清除数据_d81f0b'));
-    }
-
-    // mod 注册的自定义设置页会插到这个下标之前，也就是排在「退出」上方。
+    // mod 注册的自定义设置页插到列表末尾。
     sidebarInsertIndex = (sidebarScroll == null) ? 0 : sidebarScroll.getRowCount();
-
-    addCategory('exit', L10n.t('options.ui_退出_c39922'));
 
     // 从独立子页面（自定义按键编辑器）回来时直接停在那页。
     final initialPage:Null<String> = pendingPage;
     pendingPage = null;
     showPage(initialPage ?? 'preferences');
+  }
+
+  /** 顶栏/底栏按钮：source-nf 的深色实心矩形按钮。 */
+  function makeNfBarButton(text:String, fontSize:Int):Button
+  {
+    var button:Button = new Button();
+    button.text = text;
+    button.fontSize = fontSize;
+    button.color = 0xFFFFFF;
+    button.paddingLeft = 12;
+    button.paddingRight = 12;
+    applyFont(button);
+    flattenButton(button);
+    FlatUI.applySkin(button, 'button', 12, 12, 52, 24);
+    button.color = 0xFFFFFF;
+    return button;
   }
 
   function addCategory(id:String, label:String):Void
@@ -421,10 +618,162 @@ class OptionsState extends FlatUIState
    * 主题里的 `.button` 用 `background: A B vertical` 声明了渐变，只覆盖 `backgroundColor`
    * 仍会从新颜色渐变回主题色，所以 `backgroundColorEnd` 必须一起写成同一个值。
    */
+  /** 用 PNG 贴图铺一块背景条（替代 makeGraphic 代码绘色）。 */
+  function makeSkinBar(x:Float, y:Float, w:Float, h:Float, key:String):FlxSprite
+  {
+    final sprite:FlxSprite = new FlxSprite(x, y);
+    sprite.loadGraphic(Paths.image('options/$key'));
+    sprite.setGraphicSize(Std.int(w), Std.int(h));
+    sprite.updateHitbox();
+    sprite.scrollFactor.set();
+    sprite.active = false;
+    sprite.zIndex = -86;
+    return sprite;
+  }
+
+  /** 用 `divider.png` 拉一条分割线（替代代码填色 Box）。 */
+  function makePngDivider():Box
+  {
+    var line:Box = new Box();
+    line.percentWidth = 100;
+    line.height = 1;
+    line.padding = 0;
+    FlatUI.applySkin(line, 'divider');
+    return line;
+  }
+
+  /**
+   * 底部选项解释文字（仿 source-nf TipButton）：底栏背景已由 downBG 提供，
+   * 这里只放主题色文字，悬停选项时显示完整解释。
+   */
+  function buildOptionDescBar():Void
+  {
+    final x:Float = SIDEBAR_WIDTH + Math.round(FlxG.width * 0.02);
+    final w:Int = Std.int(Math.max(160, FlxG.width - x - Math.round(FlxG.width * 0.15) - Math.round(FlxG.width * 0.02) - 16));
+    final barH:Float = BAR_HEIGHT;
+    final fontSize:Int = 18;
+
+    optionDescText = new FlxText(x, FlxG.height - barH + Std.int((barH - fontSize * 1.25) * 0.5), w, '', fontSize);
+    optionDescText.setFormat(Paths.UI_FONT_PATH, fontSize, 0xFF000000 | FlatUI.ACCENT, LEFT, FlxColor.TRANSPARENT);
+    optionDescText.scrollFactor.set(0, 0);
+    optionDescText.zIndex = 133;
+    add(optionDescText);
+
+    lastOptionDescText = '';
+    updateOptionDescBar();
+  }
+
+  function updateOptionDescBar():Void
+  {
+    if (optionDescText == null) return;
+
+    final visible:Bool = !legacyModOptionsActive;
+    optionDescText.visible = visible;
+    if (!visible) return;
+
+    final hovered:String = FlatTip.hoveredText();
+    final text:String = (hovered != null && hovered.length > 0) ? hovered : 'N/A';
+    if (text != lastOptionDescText)
+    {
+      lastOptionDescText = text;
+      optionDescText.text = text;
+      optionDescText.color = 0xFF000000 | FlatUI.ACCENT;
+    }
+  }
+
+  // ---- source-nf 顶栏：搜索 / 重置 ----
+
+  function listenSearchText(listen:Bool):Void
+  {
+    final window:Null<Window> = FlxG.stage?.window;
+    if (window == null) return;
+    window.onTextInput.remove(handleSearchText);
+    if (listen) window.onTextInput.add(handleSearchText);
+  }
+
+  function handleSearchText(text:String):Void
+  {
+    if (!searchFocused || text == null || text.length == 0) return;
+
+    final buf:StringBuf = new StringBuf();
+    for (i in 0...text.length)
+    {
+      final code:Int = StringTools.fastCodeAt(text, i);
+      if (code >= 32 && code != 127) buf.addChar(code);
+    }
+    if (buf.length == 0) return;
+    setSearchQuery(searchQuery + buf.toString());
+  }
+
+  function setSearchQuery(query:String):Void
+  {
+    if (query.length > 32) query = query.substr(0, 32);
+    if (query == searchQuery) return;
+    searchQuery = query;
+    updateSearchLabel();
+    if (currentPageId != '') showPage(currentPageId);
+  }
+
+  function updateSearchLabel():Void
+  {
+    if (searchLabel == null || searchBox == null) return;
+    searchLabel.text = searchQuery.length > 0 ? searchQuery : L10n.t('options.ui_搜索设置_3fa1b6');
+    searchLabel.alpha = searchQuery.length > 0 ? 1.0 : 0.62;
+    searchLabel.color = searchFocused ? FlatUI.ACCENT : 0xFFFFFF;
+    if (searchFocused) FlatUI.applySkin(searchBox, 'search_focus', 16, 16, 48, 28);
+    else FlatUI.applySkin(searchBox, 'search', 16, 16, 48, 28);
+    FlatUI.repaint(searchLabel);
+    FlatUI.repaint(searchBox);
+  }
+
+  function onResetButtonClicked():Void
+  {
+    if (resetBtn == null) return;
+    if (!resetConfirmArmed)
+    {
+      resetConfirmArmed = true;
+      resetConfirmTimer = 2.0;
+      resetBtn.text = L10n.t('options.ui_确认_6e4b2a');
+      FlatUI.repaint(resetBtn);
+      return;
+    }
+
+    resetConfirmArmed = false;
+    resetConfirmTimer = 0;
+    resetBtn.text = L10n.t('options.ui_重置_8c2d14');
+    FlatUI.repaint(resetBtn);
+
+    if (pageResetActions.length > 0)
+    {
+      for (action in pageResetActions) action();
+      showPage(currentPageId);
+    }
+  }
+
+  function rowSearchKey(view:Component):Null<String>
+  {
+    for (entry in rowSearchEntries)
+    {
+      if (entry.view == view) return entry.text;
+    }
+    return null;
+  }
+
+  override function destroy():Void
+  {
+    listenSearchText(false);
+    FlatTip.suppressTooltip = false;
+    super.destroy();
+  }
+
   function makeFlatButton(text:String, accent:Bool):Button
   {
-    var button:Button = FlatUI.button(text, accent);
-    applyFont(button);
+    var button:Button = makeNfBarButton(text, 16);
+    button.paddingLeft = 16;
+    button.paddingRight = 16;
+    button.paddingTop = 9;
+    button.paddingBottom = 9;
+    if (accent) FlatUI.applySkin(button, 'button_accent', 12, 12, 52, 24);
     return button;
   }
 
@@ -459,6 +808,8 @@ class OptionsState extends FlatUIState
       item.selected = (catId == id);
     }
 
+    pageResetActions = [];
+    rowSearchEntries = [];
     pageContainer.removeAllComponents();
 
     // 单列 + 等槽滚动列表。不能直接用 haxeui 的 ScrollView：flixel 后端没有它的实现，
@@ -546,6 +897,14 @@ class OptionsState extends FlatUIState
   function addPageRow(row:Component, slots:Int = 1):Void
   {
     if (pageScroll == null) return;
+
+    // 搜索过滤：只对注册了搜索文本的选项行生效，标题/说明行保持可见。
+    if (searchQuery.length > 0)
+    {
+      final key:String = rowSearchKey(row);
+      if (key != null && !key.toLowerCase().contains(searchQuery.toLowerCase())) return;
+    }
+
     pageScroll.addRow(row, slots);
   }
 
@@ -836,13 +1195,42 @@ class OptionsState extends FlatUIState
     return label;
   }
 
-  function makePageTitle(text:String):Label
+  /**
+   * 分类标题（仿 source-nf Option.addTitle）：主题色竖条 + 主题色标题 + 细分割线。
+   */
+  function makePageTitle(text:String):Component
   {
-    // 标题用主题的 TEXT（亮色主题下是近黑），写死 0xFFFFFF 会变成"白底白字"。
-    var label:Label = FlatUI.caption(text, 22, FlatUI.TEXT);
+    var box:VBox = new VBox();
+    box.percentWidth = 100;
+    box.verticalSpacing = 4;
+    box.paddingLeft = 4;
+    box.paddingRight = 4;
+    box.paddingTop = 4;
+    applyFont(box);
+
+    var row:HBox = new HBox();
+    row.percentWidth = 100;
+    row.horizontalSpacing = 10;
+    applyFont(row);
+    box.addComponent(row);
+
+    var stripe:Box = new Box();
+    stripe.width = 5;
+    stripe.height = 24;
+    stripe.verticalAlign = 'center';
+    FlatUI.applySkin(stripe, 'accent_bar');
+    applyFont(stripe);
+    row.addComponent(stripe);
+
+    var label:Label = FlatUI.caption(text, 24, FlatUI.ACCENT);
     label.customStyle.fontBold = true;
-    label.paddingLeft = 8;
-    return label;
+    label.verticalAlign = 'center';
+    applyFont(label);
+    row.addComponent(label);
+
+    var line:Box = makePngDivider();
+    box.addComponent(line);
+    return box;
   }
 
   /**
@@ -853,43 +1241,121 @@ class OptionsState extends FlatUIState
    */
   function makeRow(name:String, desc:String, control:Component):Component
   {
-    // 开关是定宽控件（64x36），保持原尺寸靠右停靠；滑块、下拉框这类需要拉伸的控件
-    // 铺满右侧剩余宽度。
+    // source-nf 风格行：黑色 0.35 半透明圆角卡，上方小字（说明摘要）+ 分割线 + 主名称，
+    // 右侧 36% 放控件；完整说明仍走底栏提示。
     if (!Std.isOfType(control, FlatSwitch))
     {
       control.percentWidth = 100;
     }
     control.verticalAlign = 'center';
 
-    var card:Box = FlatUI.settingRow(name, desc, control, 26, 26);
+    var card:Box = new Box();
+    card.percentWidth = 100;
+    card.height = FlatUI.ROW_HEIGHT;
+    card.paddingLeft = 14;
+    card.paddingRight = 12;
+    card.paddingTop = 5;
+    card.paddingBottom = 5;
     applyFont(card);
+    FlatUI.applySkin(card, FlatUI.isDark ? 'row_dark' : 'row_light', 12, 12, 52, 40);
+    if (desc != '') FlatTip.bind(card, desc);
+
+    var line:HBox = new HBox();
+    line.percentWidth = 100;
+    line.percentHeight = 100;
+    line.horizontalSpacing = 12;
+    applyFont(line);
+    card.addComponent(line);
+
+    var left:VBox = new VBox();
+    left.percentWidth = 64;
+    left.percentHeight = 100;
+    left.verticalSpacing = 2;
+    left.padding = 0;
+    applyFont(left);
+    line.addComponent(left);
+
+    var topText:String = desc != '' ? desc : name;
+    if (topText.length > 44) topText = topText.substr(0, 43) + '…';
+    var topLabel:Label = FlatUI.caption(topText, 11, UI_TEXT_DIM);
+    topLabel.alpha = 0.72;
+    topLabel.verticalAlign = 'bottom';
+    applyFont(topLabel);
+    left.addComponent(topLabel);
+
+    var divider:Box = makePngDivider();
+    left.addComponent(divider);
+
+    var nameLabel:Label = FlatUI.caption(name, 17, FlatUI.TEXT);
+    nameLabel.customStyle.fontBold = true;
+    nameLabel.verticalAlign = 'center';
+    applyFont(nameLabel);
+    left.addComponent(nameLabel);
+
+    var host:HBox = new HBox();
+    host.percentWidth = 36;
+    host.percentHeight = 100;
+    host.horizontalSpacing = 8;
+    applyFont(host);
+    if (Std.isOfType(control, FlatSwitch)) host.addComponent(FlatUI.stretch());
+    host.addComponent(control);
+    line.addComponent(host);
+
+    rowSearchEntries.push({view: card, text: name + ' ' + desc});
     return card;
   }
 
   function addBoolRow(page:Component, name:String, desc:String, getter:Void->Bool, setter:Bool->Void):Void
   {
-    var toggle:FlatSwitch = new FlatSwitch(getter());
+    final initial:Bool = getter();
+    var toggle:FlatSwitch = new FlatSwitch(initial);
     toggle.onToggled = function()
     {
       setter(toggle.selected);
     };
+    pageResetActions.push(function()
+    {
+      setter(initial);
+    });
     addPageRow(makeRow(name, desc, toggle));
+  }
+
+  /** 数值行两侧的小方块按钮（仿 source-nf NumButton 的红减 / 绿加）。 */
+  function makeStepButton(symbol:String, color:Int, onClick:Void->Void):Button
+  {
+    var button:Button = new Button();
+    button.text = symbol;
+    button.width = 28;
+    button.height = 28;
+    button.fontSize = 18;
+    button.color = 0xFFFFFF;
+    button.horizontalAlign = 'center';
+    button.verticalAlign = 'center';
+    button.onClick = function(_:MouseEvent)
+    {
+      onClick();
+    };
+    applyFont(button);
+    FlatUI.applySkin(button, symbol == '−' ? 'button_red' : 'button_green', 10, 10, 38, 22);
+    button.color = 0xFFFFFF;
+    return button;
   }
 
   function addPercentRow(page:Component, name:String, desc:String, getter:Void->Int, setter:Int->Void):Void
   {
+    final initial:Int = getter();
     var row:HBox = new HBox();
     row.percentWidth = 100;
+    row.horizontalSpacing = 6;
     applyFont(row);
 
     var valueLabel:Label = new Label();
-    valueLabel.width = 68;
+    valueLabel.width = 56;
     valueLabel.text = '${getter()}%';
     valueLabel.fontSize = 18;
     valueLabel.color = UI_TEXT_BODY;
     valueLabel.verticalAlign = 'center';
     applyFont(valueLabel);
-    row.addComponent(valueLabel);
 
     var slider:Slider = new HorizontalSlider();
     slider.percentWidth = 100;
@@ -900,31 +1366,50 @@ class OptionsState extends FlatUIState
     slider.height = 28;
     slider.verticalAlign = 'center';
     applyFont(slider);
+
+    function applyValue(v:Int):Void
+    {
+      if (v < 0) v = 0;
+      if (v > 100) v = 100;
+      slider.pos = v;
+      valueLabel.text = '$v%';
+      setter(v);
+    }
+
     slider.onChange = function(_:UIEvent)
     {
       var value:Int = Std.int(slider.pos);
       valueLabel.text = '$value%';
       setter(value);
     };
-    row.addComponent(slider);
 
+    row.addComponent(makeStepButton('−', 0xFF617E, () -> applyValue(Std.int(slider.pos) - 1)));
+    row.addComponent(slider);
+    row.addComponent(makeStepButton('+', 0x6DFF6D, () -> applyValue(Std.int(slider.pos) + 1)));
+    row.addComponent(valueLabel);
+
+    pageResetActions.push(function()
+    {
+      setter(initial);
+    });
     addPageRow(makeRow(name, desc, row));
   }
 
   function addNumberRow(page:Component, name:String, desc:String, min:Float, max:Float, step:Float, precision:Int, getter:Void->Float, setter:Float->Void):Void
   {
+    final initial:Float = getter();
     var row:HBox = new HBox();
     row.percentWidth = 100;
+    row.horizontalSpacing = 6;
     applyFont(row);
 
     var valueLabel:Label = new Label();
-    valueLabel.width = 68;
+    valueLabel.width = 56;
     valueLabel.text = '${FlxMath.roundDecimal(getter(), precision)}';
     valueLabel.fontSize = 18;
     valueLabel.color = UI_TEXT_BODY;
     valueLabel.verticalAlign = 'center';
     applyFont(valueLabel);
-    row.addComponent(valueLabel);
 
     var slider:Slider = new HorizontalSlider();
     slider.percentWidth = 100;
@@ -935,14 +1420,33 @@ class OptionsState extends FlatUIState
     slider.height = 28;
     slider.verticalAlign = 'center';
     applyFont(slider);
+
+    function applyValue(v:Float):Void
+    {
+      if (v < min) v = min;
+      if (v > max) v = max;
+      v = FlxMath.roundDecimal(v, precision);
+      slider.pos = v;
+      valueLabel.text = '$v';
+      setter(v);
+    }
+
     slider.onChange = function(_:UIEvent)
     {
       var value:Float = FlxMath.roundDecimal(slider.pos, precision);
       valueLabel.text = '$value';
       setter(value);
     };
-    row.addComponent(slider);
 
+    row.addComponent(makeStepButton('−', 0xFF617E, () -> applyValue(slider.pos - step)));
+    row.addComponent(slider);
+    row.addComponent(makeStepButton('+', 0x6DFF6D, () -> applyValue(slider.pos + step)));
+    row.addComponent(valueLabel);
+
+    pageResetActions.push(function()
+    {
+      setter(initial);
+    });
     addPageRow(makeRow(name, desc, row));
   }
 
@@ -999,6 +1503,14 @@ class OptionsState extends FlatUIState
       lastIndex = index;
       setter(options[index].value);
     };
+    if (currentIndex >= 0 && currentIndex < options.length)
+    {
+      final resetValue:Dynamic = options[currentIndex].value;
+      pageResetActions.push(function()
+      {
+        setter(resetValue);
+      });
+    }
     addPageRow(makeRow(name, desc, dropDown));
   }
 
@@ -1260,9 +1772,19 @@ class OptionsState extends FlatUIState
       Preferences.unlockedFramerate = value;
     });
 
-    addNumberRow(page, L10n.t('options.ui_帧率_6b160f'), L10n.t('options.ui_游戏帧率上限_a4b472'), 30, 500, 5, 0, () -> Preferences.framerate, function(value:Float):Void
+    addBoolRow(page, L10n.t('options.ui_渲染独立_2f9c61'), L10n.t('options.ui_将更新与绘制分开_7ae3d4'), () -> Preferences.independentRender, function(value:Bool):Void
+    {
+      Preferences.independentRender = value;
+    });
+
+    addNumberRow(page, L10n.t('options.ui_更新帧率_4d8b12'), L10n.t('options.ui_每秒逻辑更新次数_b31e70'), 30, 500, 5, 0, () -> Preferences.framerate, function(value:Float):Void
     {
       Preferences.framerate = Std.int(value);
+    });
+
+    addNumberRow(page, L10n.t('options.ui_渲染帧率_9a1f05'), L10n.t('options.ui_独立渲染帧率说明_c6d2e8'), 30, 500, 5, 0, () -> Preferences.drawFramerate, function(value:Float):Void
+    {
+      Preferences.drawFramerate = Std.int(value);
     });
     #end
 
@@ -1453,6 +1975,16 @@ class OptionsState extends FlatUIState
     addEnumRow(page, L10n.t('options.ui_调试信息显示_5f7ce5'), L10n.t('options.ui_左上角调试信息的显示模式_6fa3e8'), displayOptions, displayIndex, function(value:Dynamic):Void
     {
       Preferences.debugDisplay = value;
+    });
+
+    final fpsModeOptions:Array<{label:String, value:Dynamic}> = [
+      {label: 'TPS', value: 'TPS'},
+      {label: 'FPS', value: 'FPS'}
+    ];
+    final fpsModeIndex:Int = Preferences.fpsDisplayMode == 'FPS' ? 1 : 0;
+    addEnumRow(page, L10n.t('options.ui_帧率显示类型_3c7a52'), L10n.t('options.ui_选择FPS或TPS_8e1d64'), fpsModeOptions, fpsModeIndex, function(value:Dynamic):Void
+    {
+      Preferences.fpsDisplayMode = Std.string(value);
     });
 
     addPercentRow(page, L10n.t('options.ui_调试信息背景_6ab6e1'), L10n.t('options.ui_调试信息背景的不透明度_6155c3'), () -> Std.int(Preferences.debugDisplayBGOpacity), function(value:Int):Void
@@ -2786,6 +3318,53 @@ class OptionsState extends FlatUIState
     if (wasLegacyModOptionsActive) bindLegacyModOptionPages();
     super.update(elapsed);
 
+    // 重置按钮二次确认倒计时。
+    if (resetConfirmArmed)
+    {
+      resetConfirmTimer -= elapsed;
+      if (resetConfirmTimer <= 0)
+      {
+        resetConfirmArmed = false;
+        if (resetBtn != null)
+        {
+          resetBtn.text = L10n.t('options.ui_重置_8c2d14');
+          FlatUI.repaint(resetBtn);
+        }
+      }
+    }
+
+    // 顶栏搜索框输入（仿 source-nf SearchButton）：点框聚焦，输入即过滤当前页选项。
+    if (searchFocused)
+    {
+      if (FlxG.keys.justPressed.BACKSPACE && searchQuery.length > 0)
+      {
+        setSearchQuery(searchQuery.substr(0, searchQuery.length - 1));
+        return;
+      }
+      if (FlxG.keys.justPressed.ESCAPE)
+      {
+        searchFocused = false;
+        updateSearchLabel();
+        return;
+      }
+      if (FlxG.keys.justPressed.ENTER)
+      {
+        searchFocused = false;
+        updateSearchLabel();
+      }
+
+      // 点到搜索框以外的地方就失焦。
+      if (FlxG.mouse.justPressed)
+      {
+        final inSearchBar:Bool = FlxG.mouse.y < BAR_HEIGHT && FlxG.mouse.x >= SIDEBAR_WIDTH;
+        if (!inSearchBar)
+        {
+          searchFocused = false;
+          updateSearchLabel();
+        }
+      }
+    }
+
     updateMusicAndEasterEgg(elapsed);
 
     // mod 脚本在 STATE_CHANGE_END 才注入 optionsCodex（晚于本 state 的 create()），
@@ -2795,6 +3374,7 @@ class OptionsState extends FlatUIState
     if (wasLegacyModOptionsActive)
     {
       if (legacyModOptionsActive && FlxG.keys.justPressed.ESCAPE) closeLegacyModOptions();
+      updateOptionDescBar();
       return;
     }
 
@@ -2838,7 +3418,7 @@ class OptionsState extends FlatUIState
     }
 
     // ---- HaxeUI 键盘导航（haxeui-flixel 后端没有方向键焦点导航，这里补上） ----
-    if (pendingBind == null && confirmOverlay == null)
+    if (pendingBind == null && confirmOverlay == null && !searchFocused)
     {
       handleHaxeUINavigation();
     }
@@ -2846,8 +3426,11 @@ class OptionsState extends FlatUIState
     // ---- 滚动：鼠标落在哪个列表上就滚哪个 ----
     if (confirmOverlay == null) updateScrollInput();
 
-    // ---- ESC 返回主菜单（无捕获、无对话框时） ----
-    if (pendingBind == null && confirmOverlay == null && FlxG.keys.justPressed.ESCAPE)
+    // 底部解释条跟着当前悬停的选项刷新（FlatTip 在 super.update 里已经算好命中）。
+    updateOptionDescBar();
+
+    // ---- ESC 返回主菜单（无捕获、无对话框、未在搜索时） ----
+    if (pendingBind == null && confirmOverlay == null && !searchFocused && FlxG.keys.justPressed.ESCAPE)
     {
       exitToMainMenu();
     }

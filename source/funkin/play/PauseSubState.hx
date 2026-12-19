@@ -15,6 +15,7 @@ import flixel.tweens.FlxTween;
 import flixel.util.FlxColor;
 import funkin.audio.FunkinSound;
 import funkin.data.song.SongRegistry;
+import funkin.data.song.ChartEngine;
 import funkin.ui.freeplay.FreeplayState;
 import funkin.graphics.FunkinSprite;
 import funkin.play.cutscene.VideoCutscene;
@@ -198,6 +199,11 @@ class PauseSubState extends MusicBeatSubState
    * A text object that displays the current practice mode status.
    */
   var metadataPractice:FlxText;
+
+  /**
+   * A text object that displays which chart engine the current chart is using.
+   */
+  var metadataEngine:FlxText;
 
   /**
    * A text object that displays the current death count.
@@ -661,6 +667,13 @@ class PauseSubState extends MusicBeatSubState
     metadataPractice.scrollFactor.set(0, 0);
     metadata.add(metadataPractice);
 
+    // 当前谱面引擎（仿 NovaFlare：Chart Engine: Pe-1.0.4 / Pe-0.7.3 / Funkin-0.8.5）。
+    metadataEngine = new FlxText(20, metadataPractice.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x),
+      L10n.t('pause.ui_谱面引擎_7d2a90', [ChartEngine.ENGINE_NATIVE]));
+    metadataEngine.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
+    metadataEngine.scrollFactor.set(0, 0);
+    metadata.add(metadataEngine);
+
     // Right side
     offsetText = new FlxText(20, metadataSong.y - 12, (camera.width + 10) - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x),
       L10n.t('pause.ui_全局偏移Preferen_f19477', [Preferences.globalOffset ?? 0]));
@@ -682,6 +695,7 @@ class PauseSubState extends MusicBeatSubState
 
     metadataArtist.alpha = 0;
     metadataPractice.alpha = 0;
+    metadataEngine.alpha = 0;
     metadataSong.alpha = 0;
     metadataDifficulty.alpha = 0;
     metadataDeaths.alpha = 0;
@@ -1045,6 +1059,16 @@ class PauseSubState extends MusicBeatSubState
           }
         }
 
+        // 仿 NovaFlare 的 Change Ver：Psych 谱面可以在 Pause → 切换难度里切换谱面引擎版本。
+        if (ChartEngine.canSwitch(PlayState.instance?.currentChart))
+        {
+          final nextEngine:String = ChartEngine.nextEngineVersion(PlayState.instance?.currentChart);
+          entries.push({
+            text: L10n.t('pause.ui_切换引擎_4c8b17', [nextEngine]),
+            callback: (state) -> switchChartEngine(state)
+          });
+        }
+
         // Add the back button.
         currentMenuEntries = entries.concat(pauseEntries_DIFFICULTY().clone());
       case PauseMode.Conversation:
@@ -1130,6 +1154,10 @@ class PauseSubState extends MusicBeatSubState
   function updateMetadataText():Void
   {
     metadataPractice.visible = PlayState.instance?.isPracticeMode ?? false;
+    if (metadataEngine != null)
+    {
+      metadataEngine.text = L10n.t('pause.ui_谱面引擎_7d2a90', [ChartEngine.currentEngineVersion(PlayState.instance?.currentChart)]);
+    }
 
     #if mobile
     if (metadata.members[0].y != camera.height - 185 && metadataPractice.visible)
@@ -1203,6 +1231,41 @@ class PauseSubState extends MusicBeatSubState
 
     PlayState.instance.needsReset = true;
 
+    state.close();
+  }
+
+  /**
+   * 切换当前 Psych 谱面的解释引擎版本（Pe-0.7.3 / Pe-1.0.4），重建歌曲数据并重开本局。
+   * 对应 NovaFlare Pause 菜单里的 Change Ver。
+   */
+  static function switchChartEngine(state:PauseSubState):Void
+  {
+    final playState:Null<PlayState> = PlayState.instance;
+    if (playState == null || playState.currentSong == null) return;
+
+    final chart = playState.currentChart;
+    final nextEngine:String = ChartEngine.toggleEngineVersion(chart);
+    final songId:String = playState.currentSong.id;
+    final variation:String = chart?.variation ?? 'default';
+
+    final rebuilt = SongRegistry.instance.reloadPsychSong(songId);
+    if (rebuilt == null)
+    {
+      // 重建失败：撤回强制版本，停留在当前菜单。
+      ChartEngine.forceEngineVersion = null;
+      state.regenerateMenu(PauseMode.Difficulty);
+      return;
+    }
+
+    // 仿 NovaFlare：切到 Codename 时写入模式请求，重开时 LoadingState 会直接切到 CodenamePlayState；
+    // 切回 Pe 版本则回到自动模式（仍会按谱面本身的引擎识别决定）。
+    if (nextEngine == ChartEngine.ENGINE_CODENAME)
+      funkin.system.EngineMode.requestMode(funkin.system.EngineMode.MODE_CODENAME, false);
+    else
+      funkin.system.EngineMode.requestMode(funkin.system.EngineMode.MODE_AUTO, false);
+
+    playState.currentSong = SongRegistry.instance.fetchEntry(songId, {variation: variation}) ?? rebuilt;
+    playState.needsReset = true;
     state.close();
   }
 

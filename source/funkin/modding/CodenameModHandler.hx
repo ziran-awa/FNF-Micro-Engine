@@ -80,6 +80,33 @@ class CodenameModHandler
   public static final STAGES_FOLDER:String = 'data/stages';
 
   /**
+   * Codename HScript 可能出现的目录（相对 mod 根）。
+   *
+   * Codename 自带脚本的东西不止 `songs/<曲目>/scripts`：全局脚本是每个模组一个
+   * `data/global.<ext>`（引擎内以 `data/global/LIB_<mod>` 的形式寻址），舞台 / 角色 /
+   * 自定义事件 / 自定义音符分别放在 `data/stages`、`data/characters`、`data/events`、
+   * `data/notes`，另外还有 `data/scripts` 与根目录 `scripts/` 的写法。只带这些脚本、
+   * 没有周目或 XML 角色的模组也应当被识别成 Codename 模组。
+   */
+  static final SCRIPT_DIR_PROBES:Array<String> = [
+    'data/global',
+    'data/scripts',
+    'data/events',
+    'data/notes',
+    'data/characters',
+    'data/stages',
+    'scripts'
+  ];
+
+  /**
+   * Codename 的全局脚本文件名前缀（`data/global.hx` / `data/global.hscript` ...）。
+   *
+   * 引擎的 `GlobalScript` 通过 `data/global/LIB_<modName>` 找它，资源库会把 `LIB_<modName>`
+   * 重写成同目录下的 `global.<ext>`，所以磁盘上的真实位置是 `data/global.<ext>`。
+   */
+  static final GLOBAL_SCRIPT_BASE:String = 'global';
+
+  /**
    * Id suffix of the synthetic week collecting songs no XML week declares.
    *
    * Codename's freeplay lists every folder in `songs/`, whether or not a week mentions it, so those
@@ -133,8 +160,14 @@ class CodenameModHandler
    *
    * Codename has no metadata file, so the verdict is content based. Any one of these is enough: a
    * `data/weeks/weeks` folder holding XML, a `songs/<id>/charts` folder, a `data/characters`
-   * folder holding XML, or a `data/stages` folder holding XML. All of them are probed on disk
-   * (never through `Assets.exists`), so a mod that merely *mentions* those paths is not misread.
+   * folder holding XML, a `data/stages` folder holding XML, or any Codename HScript layout
+   * (`data/global*`, `data/scripts`, `scripts`, `data/events`, `data/notes`,
+   * `songs/<id>/scripts/**`, `.pack` included). All of them are probed on disk (never through
+   * `Assets.exists`), so a mod that merely *mentions* those paths is not misread.
+   *
+   * A mod which only ships HScripts (no weeks / charts / XML) is still a Codename mod, and it must
+   * be classified as one or its scripts never run: `ModRegistry` would otherwise fall back to
+   * Psych, whose script scan only looks for `.lua`.
    *
    * @param dirName The directory name inside `mods/`.
    * @return `true` when the folder is Codename content.
@@ -156,9 +189,100 @@ class CodenameModHandler
 
     var songsDir:Null<String> = dirIn(dirName, SONGS_FOLDER);
     if (songsDir != null && hasChartFolder(songsDir)) return true;
+
+    // HScripts：只靠脚本构成的 Codename 模组（以及混装模组里的 HScript）也必须识别出来。
+    if (hasCodenameScripts(dirName)) return true;
     #end
 
     return false;
+  }
+
+  /**
+   * Whether a mod folder carries Codename HScripts in any of the layouts the script manager reads.
+   *
+   * Checks the dedicated script folders, the per-mod `data/global.<ext>` file and every
+   * `songs/<song>/scripts/**` tree (difficulty subfolders included). `.lua` is deliberately not
+   * treated as a Codename script: `scripts/*.lua` is Psych, and matching it here would swallow
+   * every Psych mod.
+   */
+  static function hasCodenameScripts(dirName:String):Bool
+  {
+    #if sys
+    for (relative in SCRIPT_DIR_PROBES)
+    {
+      var dir:Null<String> = dirIn(dirName, relative);
+      if (dir != null && dirHasScript(dir)) return true;
+    }
+
+    var dataDir:Null<String> = dirIn(dirName, 'data');
+    if (dataDir != null)
+    {
+      for (entry in safeList(dataDir))
+      {
+        var full:String = Path.join([dataDir, entry]);
+        if (sys.FileSystem.isDirectory(full)) continue;
+        if (isScriptExtension(entry) && Path.withoutExtension(entry).toLowerCase() == GLOBAL_SCRIPT_BASE) return true;
+      }
+    }
+
+    var songsDir:Null<String> = dirIn(dirName, SONGS_FOLDER);
+    if (songsDir != null)
+    {
+      for (entry in safeList(songsDir))
+      {
+        var songDir:String = Path.join([songsDir, entry]);
+        if (!sys.FileSystem.isDirectory(songDir)) continue;
+
+        // `songs/<song>/scripts/<difficulty>/` 也属于歌曲脚本。
+        var scriptsDir:Null<String> = resolveChildDir(songDir, 'scripts');
+        if (scriptsDir != null && hasScriptUnder(scriptsDir, 2)) return true;
+      }
+    }
+    #end
+
+    return false;
+  }
+
+  /** Whether one directory directly holds an HScript / `.pack` file. */
+  static function dirHasScript(dir:String):Bool
+  {
+    #if sys
+    for (entry in safeList(dir))
+    {
+      if (isScriptExtension(entry)) return true;
+    }
+    #end
+
+    return false;
+  }
+
+  /** Whether a directory tree (up to `depth` levels) holds an HScript / `.pack` file. */
+  static function hasScriptUnder(dir:String, depth:Int):Bool
+  {
+    if (dirHasScript(dir)) return true;
+    if (depth <= 0) return false;
+
+    #if sys
+    for (entry in safeList(dir))
+    {
+      var full:String = Path.join([dir, entry]);
+      if (!sys.FileSystem.isDirectory(full)) continue;
+      if (hasScriptUnder(full, depth - 1)) return true;
+    }
+    #end
+
+    return false;
+  }
+
+  /** Whether a file name ends with an extension the HScript runtime understands. */
+  static function isScriptExtension(fileName:String):Bool
+  {
+    if (fileName == null || fileName.length == 0) return false;
+
+    var extension:String = Path.extension(fileName).toLowerCase();
+    if (extension.length == 0) return false;
+
+    return funkin.modding.script.HScriptScriptManager.EXTENSIONS.indexOf(extension) >= 0;
   }
 
   /**

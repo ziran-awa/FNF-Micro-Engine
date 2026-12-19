@@ -90,6 +90,11 @@ class FunkinDebugDisplay extends Sprite
 
   var fps:Int;
   var fpsPeak:Int;
+
+  /** 实际逻辑更新率（TPS）：每帧逻辑 update 打一次点，每秒统计一次。 */
+  var tps:Int = 0;
+  var tpsPeak:Int = 0;
+  var updateTicks:Array<Float> = [];
   var gcMem:Float;
   var gcMemPeak:Float;
   var taskMem:Float;
@@ -160,6 +165,9 @@ class FunkinDebugDisplay extends Sprite
     this.color = color;
     this.fps = 0;
     this.fpsPeak = 0;
+    this.tps = 0;
+    this.tpsPeak = 0;
+    FlxG.signals.preUpdate.add(onGameUpdate);
     this.gcMem = 0.0;
     this.gcMemPeak = 0.0;
     this.taskMem = 0.0;
@@ -880,11 +888,21 @@ class FunkinDebugDisplay extends Sprite
     // the panel can never be sized from a missing first line.
     info.push((cachedSystemInfo != null && cachedSystemInfo.length > 0) ? cachedSystemInfo : buildSystemInfoText(false));
     info.push('FPS: $fps');
+    info.push('TPS: $tps');
     if (MemoryUtil.supportsGCMem())
       info.push('GC MEM: ${FlxStringUtil.formatBytes(gcMem).toLowerCase()} / ${FlxStringUtil.formatBytes(gcMemPeak).toLowerCase()}');
     if (MemoryUtil.supportsTaskMem())
       info.push('TASK MEM: ${FlxStringUtil.formatBytes(taskMem).toLowerCase()} / ${FlxStringUtil.formatBytes(taskMemPeak).toLowerCase()}');
     return info.join('\n');
+  }
+
+  /** 每次逻辑 update 调用一次（与绘制帧率无关），用于统计真实 TPS。 */
+  function onGameUpdate():Void
+  {
+    final now:Float = Lib.getTimer();
+    updateTicks.push(now);
+    while (updateTicks.length > 0 && updateTicks[0] < now - 1000)
+      updateTicks.shift();
   }
 
   override function __enterFrame(deltaTime:Float):Void
@@ -902,6 +920,8 @@ class FunkinDebugDisplay extends Sprite
 
     fps = times.length;
     if (fps > fpsPeak) fpsPeak = fps;
+    tps = updateTicks.length;
+    if (tps > tpsPeak) tpsPeak = tps;
 
     if (MemoryUtil.supportsGCMem())
     {
@@ -938,16 +958,25 @@ class FunkinDebugDisplay extends Sprite
   {
     if (fpsText == null || fpsCapText == null) return;
 
-    final number:String = Std.string(fps);
+    // 仿 NovaFlare FPSCounter：可选显示 TPS 或 FPS（默认 TPS）。
+    final showTps:Bool = Preferences.fpsDisplayMode == 'TPS';
+    final number:String = Std.string(showTps ? tps : fps);
+    final labelText:String = showTps ? 'TPS' : 'FPS';
     // 扁平化：原本只显示帧率上限（`240` 下面那个 `500`），把内存占用并到同一行，
     // 用两个空格分隔——不新增文字行、不新增背景，保持最薄的显示。
-    final cap:String = '${framerateCapText()}  ${formatMemorySize(gcMem)}';
+    final cap:String = '${showTps ? updateFramerateCapText() : framerateCapText()}  ${formatMemorySize(gcMem)}';
 
     var changed:Bool = false;
 
     if (fpsText.text != number)
     {
       fpsText.text = number;
+      changed = true;
+    }
+
+    if (fpsLabelText != null && fpsLabelText.text != labelText)
+    {
+      fpsLabelText.text = labelText;
       changed = true;
     }
 
@@ -1008,6 +1037,20 @@ class FunkinDebugDisplay extends Sprite
    * `FlxG.drawFramerate == 0` 表示「不限帧」（偏好里的解锁帧率）；这时优先用偏好里存的值，
    * 再退到显示器刷新率——总之要给出一个玩家能对照的数字，而不是 0。
    */
+  /** TPS 模式下显示的逻辑更新上限（对应 `FlxG.updateFramerate`）。 */
+  static function updateFramerateCapText():String
+  {
+    try
+    {
+      if (FlxG.updateFramerate == 0 && Preferences.unlockedFramerate) return '不限';
+      if (FlxG.updateFramerate > 0) return Std.string(FlxG.updateFramerate);
+    }
+    catch (e:Dynamic) {}
+
+    final stored:Int = Preferences.framerate;
+    return Std.string(stored > 0 ? stored : framerateCap());
+  }
+
   static function framerateCap():Int
   {
     try
@@ -1040,6 +1083,7 @@ class FunkinDebugDisplay extends Sprite
 
     var info:Array<String> = [];
     info.push('FPS: $fps');
+    info.push('TPS: $tps');
     info.push('AVG FPS: ${Math.floor(fpsGraph.average())}');
     info.push('1% LOW FPS: ${Math.floor(fpsGraph.lowest())}');
     fpsGraph.textDisplay.text = info.join('\n');

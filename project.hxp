@@ -69,6 +69,12 @@ class Project extends HXProject
   static final SOURCE_DIR:String = "source";
 
   /**
+   * 打包进来的 Codename 引擎源码目录（仿 NovaFlare：`-cp source-codename`）。
+   * `codenamechain` 的识别/模式代码与 `codename.funkin.*` 运行时源码都在这里。
+   */
+  static final CODENAME_SOURCE_DIR:String = "source-codename";
+
+  /**
    * The relative location of the templates folder.
    */
   static final TEMPLATES_DIR:String = "templates";
@@ -573,6 +579,8 @@ class Project extends HXProject
     // Tell Lime where to look for the game's source code.
     // If for some reason we have multiple source directories, we can add more entries here.
     this.sources.push(SOURCE_DIR);
+    // 仿 NovaFlare：把 Codename 的 source 作为额外源目录打包/编译。
+    this.sources.push(CODENAME_SOURCE_DIR);
 
     // Templates stuff
     this.templatePaths.push(TEMPLATES_DIR);

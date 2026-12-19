@@ -10,6 +10,7 @@ import flixel.text.FlxText.FlxTextAlign;
 import flixel.text.FlxText.FlxTextBorderStyle;
 import flixel.util.FlxColor;
 import funkin.graphics.FunkinSprite;
+import funkin.util.L10n;
 import lime.ui.Window;
 
 /**
@@ -336,7 +337,7 @@ class FreeplaySearchBar extends FlxSpriteGroup
 
     caret.setPosition(queryText.x + queryText.width + 3, queryText.y + 4);
 
-    hintText.text = '输入歌名搜索（支持中文）    [ENTER] 确认    [ESC] 取消    [退格] 删除';
+    hintText.text = L10n.t('freeplay.ui_搜索提示_6e2b4c');
     hintText.x = FlxG.width - hintText.width - 26;
     hintText.y = (BAR_HEIGHT - hintText.height) * 0.5;
   }

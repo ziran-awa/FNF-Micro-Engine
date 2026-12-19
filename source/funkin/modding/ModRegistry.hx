@@ -681,7 +681,7 @@ class ModRegistry
       format: ModFormat.Codename,
       title: dirName,
       author: '',
-      description: 'Codename Engine 模组（无元数据文件，按 data/weeks/weeks 与 songs/<曲目>/charts 识别）。',
+      description: 'Codename Engine 模组（无元数据文件，按 data/weeks/weeks、songs/<曲目>/charts、XML 角色/场景与 HScript 布局识别）。',
       version: '',
       apiVersion: '',
       license: '',
@@ -1086,6 +1086,17 @@ class ModRegistry
   public static function enabledPsychDirs():Array<String>
   {
     return enabledDirs(ModFormat.Psych);
+  }
+
+  /**
+   * Enabled Codename mods, in load order.
+   *
+   * HScript 运行时（`data/global.<ext>`、`songs/<曲目>/scripts` 等）需要把启用的 Codename 模组
+   * 加入查找范围；否则只有「当前歌曲所属模组」能被找到，别的 Codename 模组的全局脚本不会运行。
+   */
+  public static function enabledCodenameDirs():Array<String>
+  {
+    return enabledDirs(ModFormat.Codename);
   }
 
   /**

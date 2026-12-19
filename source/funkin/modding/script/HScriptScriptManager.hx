@@ -36,12 +36,15 @@ class HScriptScriptManager
   /**
    * Extensions treated as HScript.
    *
-   * `hx` / `hscript` / `hsc` / `hxs` are Codename's (`Script.scriptExtensions`). `hxc` is accepted
-   * because mods are routinely redistributed as compiled-named-but-source-text files; the content
-   * is parsed as source either way, and a real compiled `.hxc` simply fails to parse with a logged
-   * error.
+   * `hx` / `hscript` / `hsc` / `hxs` 与 `pack` 是 Codename 的（`Script.scriptExtensions`）：
+   * `.pack` 是「原始脚本名 + 分隔符 + 脚本源码」的合并脚本，按 CNE 的
+   * `________PACKSEP________` 拆开后再解析。`hxc` 也接受，因为常被用作纯文本脚本的分发扩展名；
+   * 真正的编译产物解析失败时会照常记录错误。
    */
-  public static final EXTENSIONS:Array<String> = ['hx', 'hscript', 'hsc', 'hxs', 'hxc'];
+  public static final EXTENSIONS:Array<String> = ['hx', 'hscript', 'hsc', 'hxs', 'hxc', 'pack'];
+
+  /** Codename 合并脚本（`.pack`）里「原始脚本名」与「源码」之间的分隔符。 */
+  static final PACK_SEPARATOR:String = '________PACKSEP________';
 
   /** Every script currently loaded, in load order. */
   static var _scripts:Array<HScriptScript> = [];
@@ -112,6 +115,21 @@ class HScriptScriptManager
 
     if (source == null) return null;
 
+    // Codename 合并脚本（`.pack`）：文件里第一段是原始脚本名，其余是源码。
+    var innerName:Null<String> = null;
+    var extension:String = haxe.io.Path.extension(found).toLowerCase();
+    if (extension == 'pack' || source.indexOf(PACK_SEPARATOR) >= 0)
+    {
+      var unpacked:Null<{code:String, name:Null<String>}> = unpackScript(source, found);
+      if (unpacked == null)
+      {
+        log('$display: invalid .pack script');
+        return null;
+      }
+      source = unpacked.code;
+      innerName = unpacked.name;
+    }
+
     // 模组里经常顺带放着**真正的 Haxe 源码**（`class VideoSprite extends FlxSpriteGroup {…}`），
     // 它们不是 Codename 脚本，hscript 也解析不了（`public var x:Type;` 会报
     // `Unexpected token: "="`）。按内容判断：出现 `package` / `class` 声明就跳过，
@@ -121,7 +139,14 @@ class HScriptScriptManager
       return null;
     }
 
-    var script:HScriptScript = new HScriptScript(found, source, modOf(found));
+    // `.pack` 的日志/错误路径使用包内记录的原始脚本名，而不是外层的 `foo.pack`。
+    var scriptPath:String = found;
+    if (innerName != null && innerName.length > 0)
+    {
+      scriptPath = haxe.io.Path.join([haxe.io.Path.directory(found), haxe.io.Path.withoutDirectory(innerName)]);
+    }
+
+    var script:HScriptScript = new HScriptScript(scriptPath, source, modOf(found));
     if (script.errored) return null;
 
     // `Function_Stop` has to exist before the first callback runs, not before the load, so seeding
@@ -155,6 +180,102 @@ class HScriptScriptManager
       var script:Null<HScriptScript> = load(relative);
       if (script != null) result.push(script);
     }
+
+    return result;
+  }
+
+  /**
+   * 拆开 Codename 的 `.pack` 合并脚本。
+   *
+   * CNE 的 `Script.create` 对 `.pack` 的读取是
+   * `fromString(arr[1], arr[0])`：分隔符前的第一段是原始脚本名（决定显示名 / 扩展名），
+   * 之后的内容才是 HScript 源码。若第一段不像脚本名而最后一段像（少数打包工具反着写），
+   * 则按相反顺序取，保证能读出来。
+   *
+   * @param source 文件全文。
+   * @param fallbackPath `.pack` 文件自身路径，用于补齐名字。
+   */
+  static function unpackScript(source:String, fallbackPath:String):Null<{code:String, name:Null<String>}>
+  {
+    if (source == null) return null;
+
+    var parts:Array<String> = source.split(PACK_SEPARATOR);
+    if (parts.length < 2) return {code: source, name: null};
+
+    var first:String = StringTools.trim(parts[0]);
+    var rest:String = parts.slice(1).join(PACK_SEPARATOR);
+
+    if (hasScriptExtensionName(first)) return {code: rest, name: first};
+
+    var last:String = StringTools.trim(parts[parts.length - 1]);
+    if (hasScriptExtensionName(last))
+    {
+      return {code: parts.slice(0, parts.length - 1).join(PACK_SEPARATOR), name: last};
+    }
+
+    var fallbackName:String = haxe.io.Path.withoutDirectory(fallbackPath);
+    return {code: rest, name: first.length > 0 ? first : fallbackName};
+  }
+
+  /** 文件名是否带 HScript 扩展名（不含 `.pack` 自身，防止递归）。 */
+  static function hasScriptExtensionName(name:String):Bool
+  {
+    if (name == null || name.length == 0) return false;
+
+    var extension:String = haxe.io.Path.extension(name).toLowerCase();
+    if (extension.length == 0 || extension == 'pack') return false;
+
+    return EXTENSIONS.indexOf(extension) >= 0;
+  }
+
+  /**
+   * 读取每个模组的 Codename 全局脚本 `data/global.<ext>`。
+   *
+   * CNE 的 `GlobalScript` 用 `data/global/LIB_<modName>` 寻址，资源库会把它重写成模组根下的
+   * `data/global.<ext>`。它不是 `data/global/` 文件夹，只扫文件夹会漏掉这种最标准的写法；
+   * 而且每个启用模组各有一份同名文件，不能按文件名去重，必须逐目录逐个加载。
+   */
+  static function loadGlobalFileScripts():Array<HScriptScript>
+  {
+    var result:Array<HScriptScript> = [];
+
+    #if sys
+    var seenDirs:Map<String, Bool> = new Map<String, Bool>();
+    for (dir in PsychMods.searchDirs())
+    {
+      var dirKey:String = dir.toLowerCase();
+      if (seenDirs.exists(dirKey)) continue;
+      seenDirs.set(dirKey, true);
+
+      var dataDir:String = haxe.io.Path.join([dir, 'data']);
+      if (!sys.FileSystem.exists(dataDir) || !sys.FileSystem.isDirectory(dataDir)) continue;
+
+      var names:Array<String> = [];
+      try
+      {
+        names = sys.FileSystem.readDirectory(dataDir);
+      }
+      catch (e:Dynamic)
+      {
+        continue;
+      }
+
+      for (name in names)
+      {
+        var lowered:String = name.toLowerCase();
+        if (!StringTools.startsWith(lowered, 'global.')) continue;
+
+        var ext:String = haxe.io.Path.extension(lowered);
+        if (EXTENSIONS.indexOf(ext) < 0) continue;
+
+        var full:String = haxe.io.Path.join([dataDir, name]);
+        if (sys.FileSystem.isDirectory(full)) continue;
+
+        var script:Null<HScriptScript> = loadAbsolute(full);
+        if (script != null) result.push(script);
+      }
+    }
+    #end
 
     return result;
   }
@@ -247,11 +368,13 @@ class HScriptScriptManager
   {
     var result:Array<HScriptScript> = [];
 
-    // Codename's global scripts live one per mod under `data/global/LIB_<mod>`; scanning the whole
-    // folder covers that and the plain `data/global/foo.hx` spelling. `scripts/` is Psych's global
-    // folder - it only ever holds `.lua` in a Psych mod, but a mod that mixes runtimes expects a
-    // `.hx` dropped there to run too, and asking costs one directory read.
+    // Codename 的全局脚本：每个模组一份 `data/global.<ext>`（GlobalScript 的
+    // `data/global/LIB_<modName>` 重写后的真实文件），以及 `data/global/` 目录写法。
+    // `data/scripts/` 是 Codename 里给舞台 / 角色 XML 挂脚本用的公共目录（XMLUtil 默认
+    // folder），`scripts/` 是 Psych 全局目录：`.lua` 归 PsychLuaManager，`.hx` 在这里跑。
+    result = result.concat(loadGlobalFileScripts());
     result = result.concat(loadFolder('data/global'));
+    result = result.concat(loadFolder('data/scripts'));
     result = result.concat(loadFolder('scripts'));
 
     // MicroMod 的 Haxe 目录（默认 `hxc/`，可用 `project.json` 的 `hxcName` 改名）。
@@ -281,8 +404,13 @@ class HScriptScriptManager
       var slash:Int = name.lastIndexOf('/');
       if (slash >= 0) name = name.substr(slash + 1);
 
-      var script:Null<HScriptScript> = loadByName('characters', name);
-      if (script != null) result.push(script);
+      // Codename 的角色脚本与角色 XML 同目录：`data/characters/<name>.hx`；
+      // 也兼容根目录 `characters/<name>.hx` 的写法。
+      for (folder in ['data/characters', 'characters'])
+      {
+        var script:Null<HScriptScript> = loadByName(folder, name);
+        if (script != null) result.push(script);
+      }
     }
 
     for (kind in noteKinds)
@@ -368,10 +496,14 @@ class HScriptScriptManager
   {
     var result:Array<HScriptScript> = [];
 
+    // Codename 的每模组全局脚本 `data/global.<ext>`，以及 `data/global/`、`data/scripts/` 目录。
+    result = result.concat(loadGlobalFileScripts());
+    result = result.concat(loadFolder('data/global'));
+    result = result.concat(loadFolder('data/scripts'));
+
     // Psych's `scripts/` folder is Lua-only, but a mod that mixes in `.hx` files expects them to
     // run too, and scanning costs one directory read.
     result = result.concat(loadFolder('scripts'));
-    result = result.concat(loadFolder('data/global'));
 
     // MicroMod 的 Haxe 目录叫 `hxc/`（或 `project.json` 里 `hxcName` 指定的名字）。
     // 不扫这里等于「hxc/ 只被计数、从不执行」—— 指南里那条「hxc 执行 ⬜ 未实现」就是它。
@@ -440,11 +572,33 @@ class HScriptScriptManager
     var result:Array<String> = [];
 
     var song:Null<PsychModHandler.PsychSong> = PsychModHandler.psychSongs.get(songId);
-    if (song != null && song.name != null)
+    if (song != null)
     {
-      for (candidate in [PsychModHandler.formatToSongPath(song.name), PsychModHandler.slugify(song.name)])
+      // Codename 的脚本目录按真实歌曲文件夹命名（可能就是编辑器的 `blissful-chart`），
+      // 而不是只用周目里写的显示名 slug，先把真实文件夹加进来。
+      if (song.modFolder != null && funkin.modding.ModRegistry.isCodename(song.modFolder))
       {
-        if (candidate != null && candidate.length > 0 && !result.contains(candidate)) result.push(candidate);
+        var realFolder:Null<String> = funkin.modding.CodenameModHandler.songFolder(song.modFolder, song.name);
+        if (realFolder != null && realFolder.length > 0 && !result.contains(realFolder)) result.push(realFolder);
+
+        // `meta.json` 的 displayName 也可能与文件夹同名或相近，一并作为候选。
+        var meta:Null<Dynamic> = funkin.modding.CodenameModHandler.readSongMeta(song.modFolder, song.name);
+        var display:Null<String> = funkin.modding.CodenameModHandler.metaString(meta, 'displayName');
+        if (display != null && display.length > 0)
+        {
+          for (candidate in [PsychModHandler.formatToSongPath(display), PsychModHandler.slugify(display)])
+          {
+            if (candidate != null && candidate.length > 0 && !result.contains(candidate)) result.push(candidate);
+          }
+        }
+      }
+
+      if (song.name != null)
+      {
+        for (candidate in [PsychModHandler.formatToSongPath(song.name), PsychModHandler.slugify(song.name)])
+        {
+          if (candidate != null && candidate.length > 0 && !result.contains(candidate)) result.push(candidate);
+        }
       }
     }
 

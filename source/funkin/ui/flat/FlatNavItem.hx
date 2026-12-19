@@ -1,67 +1,53 @@
 package funkin.ui.flat;
 
 import haxe.ui.components.Label;
+import haxe.ui.containers.Box;
 import haxe.ui.containers.HBox;
 import haxe.ui.events.MouseEvent;
 
 /**
- * 侧栏导航项：`[名称] …… [›]`。
- *
- * 只有一块带圆角的**半透明**底色 + 一行文字，没有图标块：
- * 图标要占掉近 40px 横向空间，而分类名本身已经是中文短词，去掉图标后文字能大一号、
- * 行也能高一点，可读性反而更好（参考图里的分组列表也是纯文字为主）。
- *
- * 底色走 `backgroundOpacity` 而不是把颜色调暗：半透明会让底下的背景图透出来一点，
- * 列表因此不像一块贴死的色板；选中项用同色系的半透明蓝，层级仍然清楚。
+ * 侧栏成员项（仿 source-nf `NaviMember`）：
+ * - 透明底、纯文字；悬停/选中背景改用 PNG 贴图（`nav_hover.png` / `nav_selected.png`）；
+ * - 选中时左侧出现一条主题色竖条贴图（`accent_bar.png`）；
+ * - 位于深色侧栏底板上，文字固定用浅色以保证亮/暗主题都可读。
  */
 class FlatNavItem extends HBox
 {
-  /// 默认行高（与设置页 `SIDEBAR_SLOT - 行间缝` 对齐）。
-  public static inline final DEFAULT_HEIGHT:Float = 58;
-
-  static inline final RADIUS:Float = 14;
-  static inline final TEXT_SIZE:Int = 20;
-
-  // ---- 状态配色：底色半透明，让背景图透出一点，列表才不像一整块贴死的色板 ----
-  static inline final FILL_NORMAL:Int = 0x2E2E3A;
-  static inline final OPACITY_NORMAL:Float = 0.55;
-  static inline final FILL_HOVER:Int = 0x3A3A48;
-  static inline final OPACITY_HOVER:Float = 0.68;
-  /// 选中态：强调蓝 + 半透明，像一层薄薄的高亮。
-  static inline final OPACITY_SELECTED:Float = 0.55;
+  static inline final TEXT_SIZE:Int = 16;
+  static inline final TEXT_NORMAL:Int = 0xD6DCE8;
+  static inline final TEXT_SELECTED:Int = 0xFFFFFF;
 
   var caption:Label;
-  var arrow:Label;
-
+  var marker:Box;
   var hovered:Bool = false;
-
   var _selected:Bool = false;
 
   public var selected(get, set):Bool;
 
-  public function new(label:String, itemHeight:Float = DEFAULT_HEIGHT)
+  public function new(label:String, itemHeight:Float = 44)
   {
     super();
 
     percentWidth = 100;
     height = itemHeight;
-    paddingLeft = 24;
-    paddingRight = 18;
+    paddingLeft = 16;
+    paddingRight = 10;
     paddingTop = 0;
     paddingBottom = 0;
-    customStyle.borderRadius = RADIUS;
+    horizontalSpacing = 10;
 
-    caption = FlatUI.caption(label, TEXT_SIZE, FlatUI.TEXT_BODY);
+    marker = new Box();
+    marker.width = 4;
+    marker.height = Math.round(itemHeight * 0.55);
+    marker.verticalAlign = 'center';
+    FlatUI.applySkin(marker, 'accent_bar');
+    marker.visible = false;
+    addComponent(marker);
+
+    caption = FlatUI.caption(label, TEXT_SIZE, TEXT_NORMAL);
     caption.customStyle.fontName = FlatUI.FONT;
+    caption.verticalAlign = 'center';
     addComponent(caption);
-
-    // 占满剩余宽度，把箭头推到最右侧。
-    addComponent(FlatUI.stretch());
-
-    arrow = FlatUI.caption('›', 22, FlatUI.TEXT_DIM);
-    arrow.customStyle.fontName = FlatUI.FONT;
-    arrow.verticalAlign = 'center';
-    addComponent(arrow);
 
     onMouseOver = function(_:MouseEvent)
     {
@@ -93,20 +79,22 @@ class FlatNavItem extends HBox
 
   function refresh():Void
   {
-    var fill:Int = _selected ? FlatUI.ACCENT : (hovered ? FILL_HOVER : FILL_NORMAL);
-    var opacity:Float = _selected ? OPACITY_SELECTED : (hovered ? OPACITY_HOVER : OPACITY_NORMAL);
-
-    customStyle.backgroundColor = fill;
-    customStyle.backgroundOpacity = opacity;
-    // 圆角 + 半透明：后端改走 OpenFL 的圆角绘制，必须重建样式位图。
-    // 用 `FlatUI.repaint`（非 force）—— force 会把 `_style` 置空一帧，撞上后端延迟执行的
-    // `applyFilters(style)` 就会空指针，见 `FlatUI.repaint` 的注释。
+    if (_selected)
+    {
+      FlatUI.applySkin(this, 'nav_selected', 8, 8, 24, 24);
+    }
+    else if (hovered)
+    {
+      FlatUI.applySkin(this, 'nav_hover', 8, 8, 24, 24);
+    }
+    else
+    {
+      FlatUI.clearSkin(this);
+    }
     FlatUI.repaint(this);
 
-    caption.color = _selected ? FlatUI.TEXT : FlatUI.TEXT_BODY;
+    marker.visible = _selected;
+    caption.color = _selected ? TEXT_SELECTED : TEXT_NORMAL;
     FlatUI.repaint(caption);
-
-    arrow.color = _selected ? FlatUI.TEXT : FlatUI.TEXT_DIM;
-    FlatUI.repaint(arrow);
   }
 }

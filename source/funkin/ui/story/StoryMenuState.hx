@@ -146,6 +146,7 @@ class StoryMenuState extends MusicBeatState
 
   override function create():Void
   {
+    funkin.data.song.ChartEngine.reset();
     super.create();
 
     // 故事模式：bump 减半 + 音乐压低（菜单音乐由主菜单 persist 过来）。

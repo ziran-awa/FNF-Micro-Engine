@@ -340,7 +340,7 @@ class InitState extends FlxState
     else
     {
       FlxG.updateFramerate = Preferences.framerate;
-      FlxG.drawFramerate = Preferences.framerate;
+      FlxG.drawFramerate = Preferences.independentRender ? Preferences.drawFramerate : Preferences.framerate;
     }
     #end
 

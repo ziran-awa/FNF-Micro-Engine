@@ -438,6 +438,8 @@ class Song implements IPlayStateScriptedClass implements IRegistryEntry<SongMeta
       difficulty.scrollSpeed = chartData.getScrollSpeed(diffId) ?? 1.0;
 
       difficulty.events = chartData.events;
+      difficulty.engineVersion = chartData.engineVersion;
+      difficulty.detectedFormat = chartData.detectedFormat;
     }
   }
 
@@ -815,6 +817,12 @@ class SongDifficulty
   public var looped:Bool = false;
   public var offsets:SongOffsets = new SongOffsets();
   public var generatedBy:String = SongRegistry.DEFAULT_GENERATEDBY;
+
+  /** 当前谱面解释引擎（Pause 菜单 Chart Engine 显示值）。 */
+  public var engineVersion:String = 'Funkin-0.8.5';
+
+  /** 检测到的谱面格式（`V-Slice` / `Pe-1.0.x` / `Pe-0.7.3`）。 */
+  public var detectedFormat:String = 'V-Slice';
 
   public var timeChanges:Array<SongTimeChange> = [];
 

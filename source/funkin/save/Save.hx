@@ -137,6 +137,9 @@ class Save implements ConsoleClass
       options: {
         // Reasonable defaults.
         framerate: refreshRate,
+        // 独立渲染：update 与 draw 各自按自己的帧率运行（drawFramerate）。
+        independentRender: true,
+        drawFramerate: refreshRate,
         // 老存档（默认锁 60）只抬一次，抬过就把这个标记写进存档，之后玩家自己调的值不再被改。
         framerateBoosted: false,
         naughtyness: true,
@@ -163,6 +166,7 @@ class Save implements ConsoleClass
         accentColor: null,
         debugDisplay: 'Off',
         debugDisplayBGOpacity: 50,
+        fpsDisplayMode: 'TPS',
         subtitles: true,
         showAnnouncements: true,
         seenPhotosensitivityWarning: false,
@@ -1298,6 +1302,18 @@ typedef SaveDataOptions =
   var framerate:Int;
 
   /**
+   * 是否开启「渲染独立」：update 帧率与 draw 帧率分开。
+   * @default `true`
+   */
+  var independentRender:Bool;
+
+  /**
+   * 渲染帧率上限（独立于更新帧率 `framerate`）。
+   * @default 显示器刷新率（60~240）
+   */
+  var drawFramerate:Int;
+
+  /**
    * 是否已经做过「把默认 60 抬到刷新率」的一次性迁移。
    * @default `false`
    */
@@ -1418,6 +1434,12 @@ typedef SaveDataOptions =
   var debugDisplayBGOpacity:Int;
 
   /**
+   * 调试「仅 FPS」模式大号数字显示的计数类型：`TPS`（逻辑更新率）或 `FPS`（渲染帧率）。
+   * @default `TPS`
+   */
+  var fpsDisplayMode:String;
+
+  /**
    * If enabled, subtitles will appear.
    * @default `true`
    */
@@ -1492,6 +1514,34 @@ typedef SaveDataOptions =
    */
   @:optional
   var songScrollSpeeds:Null<Map<String, Float>>;
+
+  /** 每首歌独立的播放速度倍率（key 同 `songScrollSpeeds`）。 */
+  @:optional
+  var songPlaybackRates:Null<Map<String, Float>>;
+
+  /** 每首歌独立的滚动方向覆盖：`"down"` / `"up"`，缺省跟随全局。 */
+  @:optional
+  var songScrollModes:Null<Map<String, String>>;
+
+  /** 每首歌独立的生命回复倍率。 */
+  @:optional
+  var songHealthGains:Null<Map<String, Float>>;
+
+  /** 每首歌独立的生命扣除倍率。 */
+  @:optional
+  var songHealthLosses:Null<Map<String, Float>>;
+
+  /** 每首歌独立的「失误即死」开关。 */
+  @:optional
+  var songInstakills:Null<Map<String, Bool>>;
+
+  /** 每首歌独立的练习模式开关。 */
+  @:optional
+  var songPracticeModes:Null<Map<String, Bool>>;
+
+  /** 每首歌独立的自动游玩开关。 */
+  @:optional
+  var songBotplays:Null<Map<String, Bool>>;
 
   /**
    * Unused !!

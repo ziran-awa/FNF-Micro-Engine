@@ -626,6 +626,14 @@ class SongChartData implements ICloneable<SongChartData>
   @:jignored
   public var variation:String;
 
+  /** 谱面解释引擎（Pause 菜单里显示的 Chart Engine；V-Slice 原生谱面为 `Funkin-0.8.5`）。 */
+  @:jignored
+  public var engineVersion:String = ChartEngine.ENGINE_NATIVE;
+
+  /** 检测到的谱面格式（`V-Slice` / `Pe-1.0.x` / `Pe-0.7.3`）。 */
+  @:jignored
+  public var detectedFormat:String = ChartEngine.FORMAT_NATIVE;
+
   public function new(scrollSpeed:Map<String, Float>, events:Array<SongEventData>, notes:Map<String, Array<SongNoteData>>)
   {
     this.version = SongRegistry.SONG_CHART_DATA_VERSION;
@@ -700,6 +708,8 @@ class SongChartData implements ICloneable<SongChartData>
     result.version = this.version;
     result.generatedBy = this.generatedBy;
     result.variation = this.variation;
+    result.engineVersion = this.engineVersion;
+    result.detectedFormat = this.detectedFormat;
 
     return result;
   }

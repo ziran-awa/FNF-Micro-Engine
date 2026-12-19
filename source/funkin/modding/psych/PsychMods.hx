@@ -335,6 +335,16 @@ class PsychMods
 
     result.push(root);
 
+    // Codename 模组的 HScript 布局：即使它不是当前歌曲所属模组，也要能被
+    // `HScriptScriptManager` 的 `listFiles` / `filesNamed` 找到（例如每模组一份的
+    // `data/global.hx`，以及 `songs/<曲目>/scripts` 的候选目录）。放在共享根之后、
+    // Psych 其它模组之前，Codename 自己的资源仍然优先于共享层。
+    for (dir in ModRegistry.enabledCodenameDirs())
+    {
+      var candidate:String = Path.join([root, dir]);
+      if (!result.contains(candidate)) result.push(candidate);
+    }
+
     if (includeOtherMods)
     {
       for (dir in enabledDirs())

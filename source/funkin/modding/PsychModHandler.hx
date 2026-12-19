@@ -10,6 +10,7 @@ import funkin.data.animation.AnimationData;
 import funkin.data.character.CharacterData;
 import funkin.data.character.CharacterData.CharacterDataParser;
 import funkin.data.character.CharacterData.CharacterRenderType;
+import funkin.data.song.ChartEngine;
 import funkin.data.song.SongData.SongChartData;
 import funkin.data.song.SongData.SongMetadata;
 import funkin.data.song.importer.FNFLegacyData;
@@ -2067,6 +2068,13 @@ class PsychModHandler
       if (arrowSkin != null && StringTools.trim(arrowSkin).length > 0) skins.set(chart.name, arrowSkin);
 
       final migrated:SongChartData = FNFLegacyImporter.migrateChartData(legacy, chart.name, readExternalEvents(chart.path, isDefault ? null : variation));
+
+      // Codename 模组识别：谱面引擎直接标成 Codename 源，而不是按转换后的 Psych 格式归类。
+      if (ModRegistry.isCodename(entry.modFolder))
+      {
+        migrated.detectedFormat = ChartEngine.FORMAT_CODENAME;
+        migrated.engineVersion = ChartEngine.resolveEngineVersion(ChartEngine.FORMAT_CODENAME);
+      }
 
       if (chartData == null)
       {

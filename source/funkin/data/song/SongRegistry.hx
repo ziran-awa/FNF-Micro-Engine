@@ -159,6 +159,24 @@ using funkin.data.song.migrator.SongDataMigrator;
   }
 
   /**
+   * 强制重新构建一首 Psych 歌（切换谱面引擎版本后用），替换注册表里的缓存。
+   */
+  public function reloadPsychSong(id:String):Null<Song>
+  {
+    #if sys
+    final song:Null<Song> = PsychModHandler.buildSong(id);
+    if (song != null)
+    {
+      entries.set(song.id, song);
+      psychSongCache.set(song.id, song);
+    }
+    return song;
+    #else
+    return null;
+    #end
+  }
+
+  /**
    * Read, parse, and validate the JSON data and produce the corresponding data object.
    */
   public function parseEntryData(id:String):Null<SongMetadata>

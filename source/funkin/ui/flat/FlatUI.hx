@@ -284,16 +284,107 @@ class FlatUI extends FlatTheme
     return box;
   }
 
+  // ---- PNG 皮肤（设置界面不再用代码画圆角/底色，统一读 `assets/preload/images/options/*.png`） ----
+
+  static var registeredSkins:Map<String, String> = new Map<String, String>();
+
   /**
-   * 面板：设置页右侧那一整块。
+   * 把 `assets/preload/images/options/<key>.png` 注册进 `FlxG.bitmap`，
+   * 返回给 HaxeUI `backgroundImage` 用的资源 key。
    *
-   * `fill` 传 -1 表示用当前主题的 `PANEL`（默认参数不能引用可变静态字段，所以走哨兵值）。
+   * haxeui-flixel 的 `AssetsImpl.getImage()` 走 `FlxGraphic.fromAssetKey()`（只查内存），
+   * 所以必须先按「资产路径」为 key 把 PNG 注册进去。
+   */
+  public static function registerSkin(key:String):String
+  {
+    if (key == null || key.length == 0) return '';
+    final cached:String = registeredSkins.get(key);
+    if (cached != null) return cached;
+
+    final asset:String = Paths.image('options/$key');
+    try
+    {
+      if (FlxG.bitmap.get(asset) == null)
+      {
+        if (!openfl.Assets.exists(asset)) return '';
+        final raw:BitmapData = openfl.Assets.getBitmapData(asset);
+        if (raw == null) return '';
+        final graphic:FlxGraphic = FlxG.bitmap.add(raw, false, asset);
+        if (graphic == null) return '';
+        graphic.persist = true;
+        graphic.destroyOnNoUse = false;
+      }
+    }
+    catch (e:Dynamic)
+    {
+      return '';
+    }
+
+    registeredSkins.set(key, asset);
+    return asset;
+  }
+
+  /**
+   * 给组件套一张 PNG 背景。
+   *
+   * 传 9-slice 的四条切线（源图像素坐标 left/top/right/bottom）；不传则整图拉伸。
+   * 会把代码绘制的底色/圆角/描边压成透明，避免混在 PNG 下面。
+   */
+  public static function applySkin(component:Component, key:String, sliceL:Float = 0, sliceT:Float = 0, sliceR:Float = 0, sliceB:Float = 0):Bool
+  {
+    if (component == null) return false;
+    final asset:String = registerSkin(key);
+    if (asset.length == 0) return false;
+
+    component.customStyle.backgroundColor = 0x000000;
+    component.customStyle.backgroundColorEnd = 0x000000;
+    component.customStyle.backgroundOpacity = 0.0;
+    component.customStyle.borderSize = 0;
+    component.customStyle.borderRadius = 0;
+    component.customStyle.backgroundImage = asset;
+
+    if (sliceL > 0 && sliceT > 0 && sliceR > 0 && sliceB > 0)
+    {
+      component.customStyle.backgroundImageSliceLeft = sliceL;
+      component.customStyle.backgroundImageSliceTop = sliceT;
+      component.customStyle.backgroundImageSliceRight = sliceR;
+      component.customStyle.backgroundImageSliceBottom = sliceB;
+      component.customStyle.backgroundImageRepeat = null;
+    }
+    else
+    {
+      component.customStyle.backgroundImageRepeat = 'stretch';
+    }
+    return true;
+  }
+
+  /** 清掉 PNG 背景（FlatNavItem 在未选中/未悬停时用）。 */
+  public static function clearSkin(component:Component):Void
+  {
+    if (component == null) return;
+    component.customStyle.backgroundImage = null;
+    component.customStyle.backgroundColor = 0x000000;
+    component.customStyle.backgroundOpacity = 0.0;
+  }
+
+  /**
+   * 面板：设置页右侧那一整块（PNG 9-slice 贴图，不再代码绘制圆角）。
+   *
+   * `fill` 传 -1 表示用当前主题（默认参数不能引用可变静态字段，所以走哨兵值）。
    */
   public static function panel(fill:Int = -1, radius:Float = PANEL_RADIUS):Box
   {
-    var box:Box = solid(orDefault(fill, PANEL), radius);
+    var box:Box = new Box();
+    box.padding = 0;
     box.percentWidth = 100;
     box.percentHeight = 100;
+    applyFont(box);
+    if (!applySkin(box, isDark ? 'panel_dark' : 'panel_light', 16, 16, 48, 48))
+    {
+      box.customStyle.backgroundColor = orDefault(fill, PANEL);
+      if (radius > 0) box.customStyle.borderRadius = radius;
+      box.customStyle.backgroundOpacity = 0.75;
+    }
     return box;
   }
 
@@ -317,9 +408,17 @@ class FlatUI extends FlatTheme
    */
   public static function row(fill:Int = -1, radius:Float = ROW_RADIUS):Box
   {
-    var box:Box = solid(orDefault(fill, ROW), radius);
+    var box:Box = new Box();
+    box.padding = 0;
     box.percentWidth = 100;
     box.height = ROW_HEIGHT;
+    applyFont(box);
+    if (!applySkin(box, isDark ? 'row_dark' : 'row_light', 12, 12, 52, 40))
+    {
+      box.customStyle.backgroundColor = orDefault(fill, ROW);
+      if (radius > 0) box.customStyle.borderRadius = radius;
+      box.customStyle.backgroundOpacity = isDark ? 0.72 : 0.86;
+    }
     return box;
   }
 

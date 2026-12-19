@@ -157,10 +157,10 @@ class SongMenuItem extends FlxSpriteGroup
    * 于是每一行都是「从右边伸出画面」的（source-nf 的 `SongRect` 就是
    * `x = FlxG.width - width + 80`，行尾同样被屏幕吃掉）。
    */
-  public static inline final ROW_WIDTH:Int = 770;
-  public static inline final ROW_HEIGHT:Int = 64;
-  public static inline final ROW_GAP:Float = 8;
-  public static inline final ROW_RADIUS:Int = 16;
+  public static inline final ROW_WIDTH:Int = 560;
+  public static inline final ROW_HEIGHT:Int = 70;
+  public static inline final ROW_GAP:Float = -2;
+  public static inline final ROW_RADIUS:Int = 17;
 
   // ---- 行卡片入场 ----
   // 原版那套「胶囊 7 帧跳入」在行卡片模式下**完全看不见**：真正被画出来的是
@@ -225,16 +225,17 @@ class SongMenuItem extends FlxSpriteGroup
    * 角色小图方块，尺寸照 source-nf 的 `icon.setGraphicSize(bg.height * 0.8)`：
    * 0.8 倍行高、垂直居中，文字紧跟在它右边。
    */
-  static inline final ROW_THUMB_SIZE:Int = 52;
-  /** 让开 `blank.png` 的斜切左上角（`ROW_SLANT`），否则缩略图会露出条外。 */
-  static inline final ROW_THUMB_X:Float = ROW_SLANT + 8;
-  static inline final ROW_THUMB_Y:Float = (ROW_HEIGHT - ROW_THUMB_SIZE) * 0.5;
+  static inline final ROW_THUMB_SIZE:Int = 48;
+  static inline final ROW_ICON_X:Float = 12;
+  static inline final ROW_ICON_Y:Float = (ROW_HEIGHT - 48) * 0.5;
+  static inline final ROW_THUMB_X:Float = 0;
+  static inline final ROW_THUMB_Y:Float = 0;
 
-  static inline final ROW_TEXT_X:Float = ROW_THUMB_X + ROW_THUMB_SIZE + 10;
-  static inline final ROW_NAME_SIZE:Int = 21;
-  static inline final ROW_ARTIST_SIZE:Int = 14;
-  static inline final ROW_NAME_Y:Float = 9;
-  static inline final ROW_ARTIST_Y:Float = 34;
+  static inline final ROW_TEXT_X:Float = 70;
+  static inline final ROW_NAME_SIZE:Int = 24;
+  static inline final ROW_ARTIST_SIZE:Int = 15;
+  static inline final ROW_NAME_Y:Float = 8;
+  static inline final ROW_ARTIST_Y:Float = 37;
 
   static inline final ROW_BG_COLOR:Int = 0xE8FFFFFF;
   /**
@@ -248,8 +249,8 @@ class SongMenuItem extends FlxSpriteGroup
   static inline final ROW_BORDER_COLOR:Int = 0x24FFFFFF;
   static inline final ROW_BORDER_SELECTED:Int = 0x66FFFFFF;
 
-  /** 方块里那张角色小图的尺寸（比方块小一圈，留出圆角边）。 */
-  static inline final ROW_ICON_SIZE:Int = 44;
+  /** 卡片左侧角色小图的尺寸（仿 source-nf：行高的 0.8 倍左右）。 */
+  static inline final ROW_ICON_SIZE:Int = 48;
 
   /**
    * 「随机曲目」那一行的图标。
@@ -271,8 +272,8 @@ class SongMenuItem extends FlxSpriteGroup
   static inline final ROW_STAR_STEP:Int = 12;
   static inline final ROW_STAR_Y:Float = 25;
 
-  /** 星级左边留多宽给歌名/曲师（右边的徽章固定 96px，再让开行尾伸到屏幕外的那 80px）。 */
-  static inline final ROW_TEXT_MAX:Float = 380;
+  /** 歌名/曲师可用宽度（卡片可见 480，减去左侧图标和右侧留白）。 */
+  static inline final ROW_TEXT_MAX:Float = 392;
 
   /**
    * 横向弧度的上限（px）。见 {@link arcOffset}：行尾贴着屏幕右缘的星级/徽章决定了它不能太大。
@@ -297,15 +298,15 @@ class SongMenuItem extends FlxSpriteGroup
    * 1.075 是「一眼能看出来、又不至于顶到上下两行」的折中：行高 64 + 间隙 8，
    * 放大后高度约 68.8，仍在 72 的槽位内，不会跟邻行贴脸。
    */
-  static inline final ROW_SELECT_ZOOM:Float = 1.075;
+  static inline final ROW_SELECT_ZOOM:Float = 1.0;
 
   /** 选中行背后的主色光晕透明度（常态 / 节拍脉冲）。 */
-  static inline final ROW_GLOW_IDLE:Float = 0.3;
-  static inline final ROW_GLOW_PEAK:Float = 0.45;
+  static inline final ROW_GLOW_IDLE:Float = 0.14;
+  static inline final ROW_GLOW_PEAK:Float = 0.22;
 
-  /** 鼠标悬停在未选中行上时的反馈强度（底色提亮直接加在 alpha 上）。 */
-  static inline final ROW_HOVER_BG_BOOST:Float = 0.12;
-  static inline final ROW_HOVER_GLOW:Float = 0.18;
+  /** 鼠标悬停在未选中行上时的反馈强度（提亮交给选中高光层，不动底色 alpha）。 */
+  static inline final ROW_HOVER_BG_BOOST:Float = 0.0;
+  static inline final ROW_HOVER_GLOW:Float = 0.12;
 
   /** 光晕比行本体大出来的边（每边）。 */
   static inline final ROW_GLOW_SPREAD:Int = 12;
@@ -639,42 +640,45 @@ class SongMenuItem extends FlxSpriteGroup
     rowBgBaseAlpha = rowBg.alpha;
     add(rowBg);
 
-    rowBgSelected = makeRowBackground(ROW_BG_SELECTED);
+    // 选中高光：白色低透明叠加（ADD），让整张卡片亮起来（截图里选中的 Cocoa 卡片）。
+    rowBgSelected = makeRowBackground(0xFFFFFFFF);
+    rowBgSelected.blend = BlendMode.ADD;
+    rowBgSelected.alpha = 0;
     rowBgSelected.visible = false;
     add(rowBgSelected);
 
-    // 左侧主色竖条：选中时从左边探出来，比整块变色更容易看清「当前选的是哪一行」。
-    // x 跟着斜切边右移，否则会挂在长条外面。
-    rowAccentBar = new FlxSprite(ROW_SLANT + 6, (ROW_HEIGHT - 34) * 0.5, RoundRectArt.getFill(4, 34, 2, 0xFFFFFFFF));
+    // 截图里没有左侧竖条，保留对象但不显示（兼容旧逻辑）。
+    rowAccentBar = new FlxSprite(0, 0, RoundRectArt.getFill(4, 34, 2, 0xFFFFFFFF));
     rowAccentBar.visible = false;
     rowAccentBar.active = false;
     add(rowAccentBar);
 
-    // 缩略图：底下一层方块（有相册封面就贴封面），上面再叠一张角色小图。
-    rowThumbFallback = new FlxSprite(ROW_THUMB_X, ROW_THUMB_Y,
-      RoundRectArt.getFill(ROW_THUMB_SIZE, ROW_THUMB_SIZE, 8, 0x59233458));
+    // 无封面时的兜底层（现在底色由 rowBg 承担，这里不再显示）。
+    rowThumbFallback = new FlxSprite(0, 0, RoundRectArt.getFill(ROW_WIDTH, ROW_HEIGHT, ROW_RADIUS, 0x00000000));
+    rowThumbFallback.visible = false;
     rowThumbFallback.active = false;
     add(rowThumbFallback);
 
-    rowThumb = new FlxSprite(ROW_THUMB_X, ROW_THUMB_Y);
+    // 整张卡片封面（CardCoverArt 已做好 cover 裁切、左侧压暗与圆角）。
+    rowThumb = new FlxSprite(0, 0);
     rowThumb.active = false;
     rowThumb.visible = false;
     add(rowThumb);
 
-    rowIcon = new FlxSprite(ROW_THUMB_X, ROW_THUMB_Y);
+    rowIcon = new FlxSprite(ROW_ICON_X, ROW_ICON_Y);
     rowIcon.active = false;
     rowIcon.visible = false;
     add(rowIcon);
 
     rowName = new FlxText(ROW_TEXT_X, ROW_NAME_Y, 0, '', ROW_NAME_SIZE);
     rowName.font = Paths.UI_FONT_PATH;
-    rowName.color = 0xFFE9F0FF;
+    rowName.color = 0xFFFFFFFF;
     rowName.active = false;
     add(rowName);
 
     rowArtist = new FlxText(ROW_TEXT_X, ROW_ARTIST_Y, 0, '', ROW_ARTIST_SIZE);
     rowArtist.font = Paths.UI_FONT_PATH;
-    rowArtist.color = 0xFF9FB2D0;
+    rowArtist.color = 0xE6FFFFFF;
     rowArtist.active = false;
     add(rowArtist);
 
@@ -866,20 +870,11 @@ class SongMenuItem extends FlxSpriteGroup
     return makeRowArt(ROW_WIDTH, ROW_HEIGHT, color);
   }
 
-  /** 按指定尺寸生成程序化斜切底板，供光晕和缺失按钮资源时使用。 */
+  /** 按指定尺寸生成圆角卡片底板（白色剪影，颜色由 sprite.color / alpha 控制）。 */
   function makeRowArt(width:Int, height:Int, color:Int):FlxSprite
   {
-    final mask:Null<FlxGraphic> = rowMask();
-
-    final sprite:FlxSprite = mask != null ? new FlxSprite(0, 0, mask) : new FlxSprite(0, 0,
-      RoundRectArt.getFill(width, height, ROW_RADIUS, color));
-
-    if (mask != null)
-    {
-      sprite.setGraphicSize(width, height);
-      sprite.updateHitbox();
-    }
-
+    final radius:Int = width == ROW_WIDTH && height == ROW_HEIGHT ? ROW_RADIUS : ROW_RADIUS - 2;
+    final sprite:FlxSprite = new FlxSprite(0, 0, RoundRectArt.getFill(width, height, radius, 0xFFFFFFFF));
     sprite.color = colorToTint(color);
     sprite.alpha = colorAlpha(color);
     sprite.active = false;
@@ -990,6 +985,9 @@ class SongMenuItem extends FlxSpriteGroup
       // 再让开 `ROW_ARC_MAX`，抵消行被弧度整体右移的那 20px（和星级同一个基准）。
       sp.x = x + ROW_VISIBLE_WIDTH - ROW_ARC_MAX - 96 - ROW_RIGHT_INSET;
       sp.y = y + 8;
+
+      // 新卡片外观不再显示评级徽章 / 闪光（截图只有角色图标 + 歌名 + 曲师）。
+      if (ROW_MODE) sp.visible = false;
     }
   }
 
@@ -1030,6 +1028,11 @@ class SongMenuItem extends FlxSpriteGroup
 
     final nextAlpha:Float = Math.min(1, rowBgBaseAlpha + ROW_HOVER_BG_BOOST * rowHoverAlpha);
     if (Math.abs(rowBg.alpha - nextAlpha) > 0.002) rowBg.alpha = nextAlpha;
+    if (rowBgSelected != null && (selected || forceHighlight))
+    {
+      final glow:Float = 0.14 + ROW_HOVER_GLOW * rowHoverAlpha;
+      if (Math.abs(rowBgSelected.alpha - glow) > 0.002) rowBgSelected.alpha = glow;
+    }
   }
 
   /**
@@ -1066,54 +1069,95 @@ class SongMenuItem extends FlxSpriteGroup
 
     rowBg.visible = showRow;
     rowBgSelected.visible = isSelected;
-    rowThumbFallback.visible = showRow;
+    if (rowThumbFallback != null) rowThumbFallback.visible = false;
     rowThumb.visible = showRow && rowHasThumb;
     rowIcon.visible = showRow && rowHasIcon;
     rowName.visible = showRow;
     rowArtist.visible = showRow && rowArtist.text.length > 0;
 
-    if (rowAccentBar != null) rowAccentBar.visible = isSelected;
+    if (rowAccentBar != null) rowAccentBar.visible = false;
     if (rowGlow != null) rowGlow.visible = showRow;
 
-    // 星星分白/蓝两层，显隐由 `refreshRowStars()` 统一管（它同时看 `rowVisible`）。
     refreshRowStars(rowStarRating);
+
+    // 星级和评级徽章在新卡片外观里不显示。
+    for (spr in rowStars)
+      if (spr != null) spr.visible = false;
+    for (spr in rowStarsLit)
+      if (spr != null) spr.visible = false;
+    for (spr in rowRankSprites)
+      if (spr != null) spr.visible = false;
   }
 
-  /** 行卡片的高亮态：整条背景换色、文字提亮、封面不再压暗。 */
+  /** 行卡片的高亮态：选中整行左移 + 提亮，未选中压暗一档。 */
   function applyRowSelection():Void
   {
     if (rowBg == null) return;
 
     final isSelected:Bool = (this.selected || this.forceHighlight);
 
-    // 选中行的底色 = 角色主色；主色还没设过（第一次渲染）时先用原来的黄色。
-    final accent:Int = rowAccent >= 0 ? rowAccent : ROW_BG_SELECTED;
-    if (rowBgSelected != null)
+    // 底色（无封面时可见）：每首歌一个色，选中提亮、未选中压暗。
+    final accent:Int = rowAccent >= 0 ? rowAccent : defaultRowColor();
+    if (rowBg != null)
     {
-      rowBgSelected.color = colorToTint(accent);
-      rowBgSelected.alpha = colorAlpha(accent);
+      rowBg.color = isSelected ? colorToTint(accent) : darkenColor(accent, 0.68);
+      rowBg.alpha = 1;
     }
 
-    // 光晕与左侧竖条也吃主色；光晕目标透明度在 `update()` 里插值过去，不会「啪」地亮起来。
+    // 选中高光层：白色 ADD 叠加。
+    if (rowBgSelected != null)
+    {
+      rowBgSelected.color = 0xFFFFFFFF;
+      rowBgSelected.alpha = isSelected ? 0.14 : 0;
+    }
+
     if (rowGlow != null) rowGlow.color = colorToTint(accent);
-    if (rowAccentBar != null) rowAccentBar.color = colorToTint(accent);
-
     rowGlowTarget = isSelected ? ROW_GLOW_IDLE : 0;
+    rowZoomTarget = 1;
 
-    // 选中的那一行放大一点（目标值在这里，过渡在 `update()` 里）。
-    rowZoomTarget = isSelected ? ROW_SELECT_ZOOM : 1;
+    if (rowName != null) rowName.color = 0xFFFFFFFF;
+    if (rowArtist != null) rowArtist.color = 0xE6FFFFFF;
+    if (rowThumb != null)
+    {
+      rowThumb.color = 0xFFFFFFFF;
+      rowThumb.alpha = isSelected ? 1 : 0.82;
+    }
+    if (rowIcon != null) rowIcon.color = 0xFFFFFFFF;
 
-    // 主色可能很亮（黄色、浅绿），白字会糊成一片 —— 按亮度换成深色字。
-    final onLight:Bool = luminance(accent) > 0.62;
-
-    if (rowName != null) rowName.color = isSelected ? (onLight ? 0xFF10182B : 0xFFFFFFFF) : 0xFFE9F0FF;
-    if (rowArtist != null) rowArtist.color = isSelected ? (onLight ? 0xFF2A3245 : 0xFFFFF3D0) : 0xFF9FB2D0;
-    if (rowThumb != null) rowThumb.color = isSelected ? 0xFFFFFFFF : 0xFFC8D2E4;
-
-    // 选中行往左让一格 —— 行卡片模式下就是用这个做「选中位移」的。
     selectShiftTarget = isSelected ? ROW_SELECT_SHIFT : 0;
 
     applyRowVisibility();
+  }
+
+  /** 每首歌的卡片底色（按 songId 从固定色板里挑一个，保证列表有截图那种彩色变化）。 */
+  static final ROW_PALETTE:Array<Int> = [0xE85A8A, 0x7A6CF0, 0x4FA8E8, 0xE8A23C, 0x58C48A, 0xD86AD8];
+
+  static function defaultRowColor():Int
+  {
+    return 0xB05A88;
+  }
+
+  static function rowColorFor(id:String):Int
+  {
+    if (id == null || id.length == 0) return defaultRowColor();
+    var hash:Int = 0;
+    for (i in 0...id.length)
+      hash = (hash * 31 + id.fastCodeAt(i)) & 0x7FFFFFFF;
+    return ROW_PALETTE[hash % ROW_PALETTE.length];
+  }
+
+  static function darkenColor(color:Int, factor:Float):Int
+  {
+    var r:Int = Std.int(((color >> 16) & 0xFF) * factor);
+    var g:Int = Std.int(((color >> 8) & 0xFF) * factor);
+    var b:Int = Std.int((color & 0xFF) * factor);
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    if (r < 0) r = 0;
+    if (g < 0) g = 0;
+    if (b < 0) b = 0;
+    return 0xFF000000 | (r << 16) | (g << 8) | b;
   }
 
   function sparkleEffect(timer:FlxTimer):Void
@@ -1464,7 +1508,7 @@ class SongMenuItem extends FlxSpriteGroup
     rowName.text = trimToWidth(rowName, title, ROW_TEXT_MAX);
     rowArtist.text = trimToWidth(rowArtist, artist.length > 0 ? artist : '未知曲师', ROW_TEXT_MAX);
 
-    final thumbGraphic:Null<FlxGraphic> = artKey == null ? null : CardCoverArt.getCover(artKey, ROW_THUMB_SIZE, ROW_THUMB_SIZE, 8);
+    final thumbGraphic:Null<FlxGraphic> = artKey == null ? null : CardCoverArt.getCover(artKey, ROW_WIDTH, ROW_HEIGHT, ROW_RADIUS);
 
     rowHasThumb = thumbGraphic != null;
 
@@ -1473,15 +1517,20 @@ class SongMenuItem extends FlxSpriteGroup
       if (rowThumb.graphic != thumbGraphic)
       {
         rowThumb.loadGraphic(thumbGraphic);
-        // 组里子对象的坐标是世界坐标（`preAdd()` 已经加过组偏移），运行期再定位必须补回去。
-        // 但组的 x/y 要等到 `draw()` 才落地（source-nf 的位置模型），此刻读到的可能还是
-        // 上一行留下的坐标 ⇒ 绝对坐标一律交给 `draw()` 里的 `syncRowLayerPositions()`。
       }
       rowThumb.visible = rowVisible;
     }
     else
     {
       rowThumb.visible = false;
+    }
+
+    // 每首歌的卡片底色按 songId 从色板里取，选中/未选中的明暗在 applyRowSelection 里处理。
+    final songAccent:Int = rowColorFor(source.songId);
+    if (songAccent != rowAccent)
+    {
+      rowAccent = songAccent;
+      applyRowSelection();
     }
 
     refreshRowIcon(source.songCharacter, source.modFolder);
@@ -1588,8 +1637,8 @@ class SongMenuItem extends FlxSpriteGroup
       final base:Null<{sx:Float, sy:Float}> = rowLayerBase.get(rowIcon);
       final visibleWidth:Float = rowIcon.frameWidth * (base != null ? base.sx : 1);
       final visibleHeight:Float = rowIcon.frameHeight * (base != null ? base.sy : 1);
-      rowIcon.x = x + ROW_THUMB_X + (ROW_THUMB_SIZE - visibleWidth) * 0.5;
-      rowIcon.y = y + ROW_THUMB_Y + (ROW_THUMB_SIZE - visibleHeight) * 0.5;
+      rowIcon.x = x + ROW_ICON_X + (ROW_ICON_SIZE - visibleWidth) * 0.5;
+      rowIcon.y = y + ROW_ICON_Y + (ROW_ICON_SIZE - visibleHeight) * 0.5;
     }
 
     if (!rowLayers.contains(rowIcon)) rowLayers.push(rowIcon);
@@ -1947,9 +1996,9 @@ class SongMenuItem extends FlxSpriteGroup
     placeRowLayer(rowGlow, -ROW_GLOW_SPREAD, -ROW_GLOW_SPREAD);
     placeRowLayer(rowBg, 0, 0);
     placeRowLayer(rowBgSelected, 0, 0);
-    placeRowLayer(rowAccentBar, ROW_SLANT + 6, (ROW_HEIGHT - 34) * 0.5);
-    placeRowLayer(rowThumbFallback, ROW_THUMB_X, ROW_THUMB_Y);
-    placeRowLayer(rowThumb, ROW_THUMB_X, ROW_THUMB_Y);
+    placeRowLayer(rowAccentBar, 0, 0);
+    placeRowLayer(rowThumbFallback, 0, 0);
+    placeRowLayer(rowThumb, 0, 0);
     placeRowLayer(rowName, ROW_TEXT_X, ROW_NAME_Y);
     placeRowLayer(rowArtist, ROW_TEXT_X, ROW_ARTIST_Y);
 
@@ -1959,7 +2008,7 @@ class SongMenuItem extends FlxSpriteGroup
       final base:Null<{sx:Float, sy:Float}> = rowLayerBase.get(rowIcon);
       final visibleWidth:Float = rowIcon.frameWidth * (base != null ? base.sx : 1);
       final visibleHeight:Float = rowIcon.frameHeight * (base != null ? base.sy : 1);
-      placeRowLayer(rowIcon, ROW_THUMB_X + (ROW_THUMB_SIZE - visibleWidth) * 0.5, ROW_THUMB_Y + (ROW_THUMB_SIZE - visibleHeight) * 0.5);
+      placeRowLayer(rowIcon, ROW_ICON_X + (ROW_ICON_SIZE - visibleWidth) * 0.5, ROW_ICON_Y + (ROW_ICON_SIZE - visibleHeight) * 0.5);
     }
 
     for (i in 0...rowStars.length)
@@ -1968,7 +2017,7 @@ class SongMenuItem extends FlxSpriteGroup
       if (i < rowStarsLit.length) placeRowLayer(rowStarsLit[i], rowStarStartX + i * ROW_STAR_STEP, ROW_STAR_Y);
     }
 
-    // 评级徽章：右端伸出屏幕外，所以按 `ROW_VISIBLE_WIDTH` 对齐，再让开弧度与内边距。
+    // 评级徽章：新卡片外观里不显示，仍按旧坐标摆好（万一老逻辑把它翻出来不会错位）。
     final rankX:Float = ROW_VISIBLE_WIDTH - ROW_ARC_MAX - 96 - ROW_RIGHT_INSET;
     for (sp in rowRankSprites)
       placeRowLayer(sp, rankX, 8);

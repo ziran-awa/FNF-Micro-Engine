@@ -58,9 +58,94 @@ class Preferences
     if (!unlockedFramerate)
     {
       FlxG.updateFramerate = value;
-      FlxG.drawFramerate = value;
+      if (!independentRender) FlxG.drawFramerate = value;
     }
 
+    return value;
+    #end
+  }
+
+  /** 调试显示模式里大号数字显示 TPS 还是 FPS（`"TPS"` / `"FPS"`）。 */
+  public static var fpsDisplayMode(get, set):String;
+
+  static function get_fpsDisplayMode():String
+  {
+    final mode:Null<String> = Save?.instance?.options?.fpsDisplayMode;
+    return (mode == 'FPS') ? 'FPS' : 'TPS';
+  }
+
+  static function set_fpsDisplayMode(value:String):String
+  {
+    final safe:String = (value == 'FPS') ? 'FPS' : 'TPS';
+    final save:Save = Save.instance;
+    if (save != null)
+    {
+      save.options.fpsDisplayMode = safe;
+      Save.system.flush();
+    }
+    return safe;
+  }
+
+  /** 渲染独立开关：开启后 draw 与 update 各用各的帧率上限。 */
+  public static var independentRender(get, set):Bool;
+
+  static function get_independentRender():Bool
+  {
+    #if (mobile || web)
+    return false;
+    #else
+    return Save?.instance?.options?.independentRender ?? true;
+    #end
+  }
+
+  static function set_independentRender(value:Bool):Bool
+  {
+    #if (mobile || web)
+    return false;
+    #else
+    final save:Save = Save.instance;
+    save.options.independentRender = value;
+    Save.system.flush();
+    if (!unlockedFramerate)
+    {
+      FlxG.updateFramerate = framerate;
+      FlxG.drawFramerate = value ? drawFramerate : framerate;
+    }
+    return value;
+    #end
+  }
+
+  /** 渲染帧率上限（与更新帧率 `framerate` 独立）。 */
+  public static var drawFramerate(get, set):Int;
+
+  static function get_drawFramerate():Int
+  {
+    #if web
+    return 60;
+    #elseif mobile
+    return Save.displayRefreshRate();
+    #else
+    final saved:Null<Int> = Save?.instance?.options?.drawFramerate;
+    return saved ?? get_framerate();
+    #end
+  }
+
+  static function set_drawFramerate(value:Int):Int
+  {
+    #if web
+    return 60;
+    #elseif mobile
+    var refreshRate:Int = FlxG.stage.window.displayMode.refreshRate;
+    if (refreshRate < 60) refreshRate = 60;
+    return refreshRate;
+    #else
+    final save:Save = Save.instance;
+    save.options.drawFramerate = value;
+    Save.system.flush();
+    if (!unlockedFramerate)
+    {
+      FlxG.drawFramerate = independentRender ? value : framerate;
+    }
     return value;
     #end
   }
@@ -685,8 +770,216 @@ class Preferences
   /** 把内存里的速度表写盘。 */
   public static function flushSongScrollSpeeds():Void
   {
+    flushSongSettings();
+  }
+
+  /** 把内存里的全部单曲设置写盘。 */
+  public static function flushSongSettings():Void
+  {
     if (Save.instance == null) return;
     Save.system.flush();
+  }
+
+  // ---- 单曲其它设置（与滚动速度共用 key） ----
+
+  public static final SONG_TIMESCALE_MIN:Float = 0.5;
+  public static final SONG_TIMESCALE_MAX:Float = 2.0;
+  public static final SONG_TIMESCALE_STEP:Float = 0.05;
+  public static final SONG_HEALTH_MULT_MIN:Float = 0.25;
+  public static final SONG_HEALTH_MULT_MAX:Float = 4.0;
+  public static final SONG_HEALTH_MULT_STEP:Float = 0.1;
+
+  static function songFloatMap(field:String, create:Bool):Null<Map<String, Float>>
+  {
+    final save:Save = Save.instance;
+    if (save == null) return null;
+    final opts:SaveDataOptions = save.options;
+    var map:Null<Map<String, Float>> = cast Reflect.field(opts, field);
+    if (map == null && create)
+    {
+      map = new Map<String, Float>();
+      Reflect.setProperty(opts, field, map);
+    }
+    return map;
+  }
+
+  static function songStringMap(field:String, create:Bool):Null<Map<String, String>>
+  {
+    final save:Save = Save.instance;
+    if (save == null) return null;
+    final opts:SaveDataOptions = save.options;
+    var map:Null<Map<String, String>> = cast Reflect.field(opts, field);
+    if (map == null && create)
+    {
+      map = new Map<String, String>();
+      Reflect.setProperty(opts, field, map);
+    }
+    return map;
+  }
+
+  static function songBoolMap(field:String, create:Bool):Null<Map<String, Bool>>
+  {
+    final save:Save = Save.instance;
+    if (save == null) return null;
+    final opts:SaveDataOptions = save.options;
+    var map:Null<Map<String, Bool>> = cast Reflect.field(opts, field);
+    if (map == null && create)
+    {
+      map = new Map<String, Bool>();
+      Reflect.setProperty(opts, field, map);
+    }
+    return map;
+  }
+
+  static inline function round2(value:Float):Float
+  {
+    return Math.round(value * 100) / 100;
+  }
+
+  static inline function clampFloat(value:Float, lo:Float, hi:Float, fallback:Float):Float
+  {
+    if (!Math.isFinite(value)) value = fallback;
+    return round2(Math.max(lo, Math.min(hi, value)));
+  }
+
+  public static function getSongPlaybackRate(key:Null<String>):Float
+  {
+    if (key == null || key.length == 0) return 1.0;
+    final map:Null<Map<String, Float>> = songFloatMap('songPlaybackRates', false);
+    final value:Null<Float> = map?.get(key);
+    if (value == null || !Math.isFinite(value) || value <= 0) return 1.0;
+    return clampFloat(value, SONG_TIMESCALE_MIN, SONG_TIMESCALE_MAX, 1.0);
+  }
+
+  public static function setSongPlaybackRate(key:Null<String>, value:Float, persist:Bool = true):Float
+  {
+    final clamped:Float = clampFloat(value, SONG_TIMESCALE_MIN, SONG_TIMESCALE_MAX, 1.0);
+    if (key == null || key.length == 0) return clamped;
+    final map:Null<Map<String, Float>> = songFloatMap('songPlaybackRates', true);
+    if (map == null) return clamped;
+    if (Math.abs(clamped - 1.0) < 0.0001) map.remove(key);
+    else map.set(key, clamped);
+    if (persist) flushSongSettings();
+    return clamped;
+  }
+
+  /** 返回空字符串表示跟随全局，`"down"` / `"up"` 为单曲覆盖。 */
+  public static function getSongScrollMode(key:Null<String>):String
+  {
+    if (key == null || key.length == 0) return '';
+    final map:Null<Map<String, String>> = songStringMap('songScrollModes', false);
+    final value:Null<String> = map?.get(key);
+    final mode:String = value ?? '';
+    if (mode == 'down' || mode == 'up') return mode;
+    return '';
+  }
+
+  public static function setSongScrollMode(key:Null<String>, mode:String, persist:Bool = true):String
+  {
+    final safe:String = (mode == 'down' || mode == 'up') ? mode : '';
+    if (key == null || key.length == 0) return safe;
+    final map:Null<Map<String, String>> = songStringMap('songScrollModes', true);
+    if (map == null) return safe;
+    if (safe.length == 0) map.remove(key);
+    else map.set(key, safe);
+    if (persist) flushSongSettings();
+    return safe;
+  }
+
+  public static function getSongHealthGain(key:Null<String>):Float
+  {
+    if (key == null || key.length == 0) return 1.0;
+    final map:Null<Map<String, Float>> = songFloatMap('songHealthGains', false);
+    final value:Null<Float> = map?.get(key);
+    if (value == null || !Math.isFinite(value) || value <= 0) return 1.0;
+    return clampFloat(value, SONG_HEALTH_MULT_MIN, SONG_HEALTH_MULT_MAX, 1.0);
+  }
+
+  public static function setSongHealthGain(key:Null<String>, value:Float, persist:Bool = true):Float
+  {
+    final clamped:Float = clampFloat(value, SONG_HEALTH_MULT_MIN, SONG_HEALTH_MULT_MAX, 1.0);
+    if (key == null || key.length == 0) return clamped;
+    final map:Null<Map<String, Float>> = songFloatMap('songHealthGains', true);
+    if (map == null) return clamped;
+    if (Math.abs(clamped - 1.0) < 0.0001) map.remove(key);
+    else map.set(key, clamped);
+    if (persist) flushSongSettings();
+    return clamped;
+  }
+
+  public static function getSongHealthLoss(key:Null<String>):Float
+  {
+    if (key == null || key.length == 0) return 1.0;
+    final map:Null<Map<String, Float>> = songFloatMap('songHealthLosses', false);
+    final value:Null<Float> = map?.get(key);
+    if (value == null || !Math.isFinite(value) || value <= 0) return 1.0;
+    return clampFloat(value, SONG_HEALTH_MULT_MIN, SONG_HEALTH_MULT_MAX, 1.0);
+  }
+
+  public static function setSongHealthLoss(key:Null<String>, value:Float, persist:Bool = true):Float
+  {
+    final clamped:Float = clampFloat(value, SONG_HEALTH_MULT_MIN, SONG_HEALTH_MULT_MAX, 1.0);
+    if (key == null || key.length == 0) return clamped;
+    final map:Null<Map<String, Float>> = songFloatMap('songHealthLosses', true);
+    if (map == null) return clamped;
+    if (Math.abs(clamped - 1.0) < 0.0001) map.remove(key);
+    else map.set(key, clamped);
+    if (persist) flushSongSettings();
+    return clamped;
+  }
+
+  public static function getSongInstakill(key:Null<String>):Bool
+  {
+    if (key == null || key.length == 0) return false;
+    final map:Null<Map<String, Bool>> = songBoolMap('songInstakills', false);
+    return map?.get(key) ?? false;
+  }
+
+  public static function setSongInstakill(key:Null<String>, value:Bool, persist:Bool = true):Bool
+  {
+    if (key == null || key.length == 0) return value;
+    final map:Null<Map<String, Bool>> = songBoolMap('songInstakills', true);
+    if (map == null) return value;
+    if (!value) map.remove(key);
+    else map.set(key, true);
+    if (persist) flushSongSettings();
+    return value;
+  }
+
+  public static function getSongPractice(key:Null<String>):Bool
+  {
+    if (key == null || key.length == 0) return false;
+    final map:Null<Map<String, Bool>> = songBoolMap('songPracticeModes', false);
+    return map?.get(key) ?? false;
+  }
+
+  public static function setSongPractice(key:Null<String>, value:Bool, persist:Bool = true):Bool
+  {
+    if (key == null || key.length == 0) return value;
+    final map:Null<Map<String, Bool>> = songBoolMap('songPracticeModes', true);
+    if (map == null) return value;
+    if (!value) map.remove(key);
+    else map.set(key, true);
+    if (persist) flushSongSettings();
+    return value;
+  }
+
+  public static function getSongBotplay(key:Null<String>):Bool
+  {
+    if (key == null || key.length == 0) return false;
+    final map:Null<Map<String, Bool>> = songBoolMap('songBotplays', false);
+    return map?.get(key) ?? false;
+  }
+
+  public static function setSongBotplay(key:Null<String>, value:Bool, persist:Bool = true):Bool
+  {
+    if (key == null || key.length == 0) return value;
+    final map:Null<Map<String, Bool>> = songBoolMap('songBotplays', true);
+    if (map == null) return value;
+    if (!value) map.remove(key);
+    else map.set(key, true);
+    if (persist) flushSongSettings();
+    return value;
   }
 
   static function clampNoteSpeed(value:Float):Float
@@ -1415,8 +1708,8 @@ class Preferences
   static function toggleFramerateCap(unlocked:Bool):Void
   {
     #if !(mobile || web)
-    FlxG.drawFramerate = unlocked ? 0 : framerate;
     FlxG.updateFramerate = unlocked ? 0 : framerate;
+    FlxG.drawFramerate = unlocked ? 0 : (independentRender ? drawFramerate : framerate);
     #end
   }
 

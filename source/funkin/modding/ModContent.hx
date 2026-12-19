@@ -283,7 +283,8 @@ class ModContent
 
     counts.scripts = countScripts(childDir(modDir, 'data/global'))
       + countScripts(childDir(modDir, 'data/scripts'))
-      + countScripts(childDir(modDir, 'scripts', rootListing));
+      + countScripts(childDir(modDir, 'scripts', rootListing))
+      + countGlobalScriptFile(childDir(modDir, 'data'));
 
     var songsDir:Null<String> = childDir(modDir, 'songs', rootListing);
     if (songsDir == null) return;
@@ -302,7 +303,16 @@ class ModContent
       if (charts > 0) counts.songs++;
       counts.charts += charts;
 
-      counts.scripts += countScripts(childDir(songDir, 'scripts'));
+      // `songs/<曲目>/scripts/` 以及按难度分目录的 `scripts/<难度>/`。
+      var scriptDir:Null<String> = childDir(songDir, 'scripts');
+      if (scriptDir != null)
+      {
+        counts.scripts += countScripts(scriptDir);
+        for (sub in listDir(scriptDir))
+        {
+          counts.scripts += countScripts(Path.join([scriptDir, sub]));
+        }
+      }
     }
   }
 
@@ -457,6 +467,32 @@ class ModContent
       if (!lowered.endsWith('.json')) continue;
       if (lowered == 'meta.json' || lowered == 'events.json' || lowered == 'dialogue.json') continue;
       result++;
+    }
+
+    return result;
+  }
+
+  /**
+   * Count a Codename per-mod global script file (`data/global.<ext>`) in a `data/` folder.
+   *
+   * `data/global.hx` 不放在子目录里，普通的 `countScripts(dir)` 统计不到它。
+   */
+  static function countGlobalScriptFile(dataDir:Null<String>):Int
+  {
+    if (dataDir == null) return 0;
+
+    var result:Int = 0;
+    for (name in listDir(dataDir))
+    {
+      var lowered:String = name.toLowerCase();
+      if (!lowered.startsWith('global.')) continue;
+
+      for (extension in scriptExtensions())
+      {
+        if (!lowered.endsWith(extension)) continue;
+        result++;
+        break;
+      }
     }
 
     return result;

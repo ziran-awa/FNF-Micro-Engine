@@ -6,6 +6,7 @@ import funkin.data.song.SongData.SongCharacterData;
 import funkin.data.song.SongData.SongEventData;
 import funkin.data.song.SongData.SongNoteData;
 import funkin.data.song.SongData.SongTimeChange;
+import funkin.data.song.ChartEngine;
 import funkin.data.song.importer.FNFLegacyData;
 import funkin.data.song.importer.FNFLegacyData.LegacyNoteSection;
 import funkin.data.song.importer.FNFLegacyData.PsychChartEvent;
@@ -171,6 +172,11 @@ class FNFLegacyImporter
     trace('Migrating song chart data from FNF Legacy.');
 
     var songChartData:SongChartData = new SongChartData([difficulty => 1.0], [], [difficulty => []]);
+
+    // 记录谱面格式与当前解释引擎（仿 NovaFlare：Pause 菜单显示，并可通过「切换引擎」覆盖）。
+    final detectedFormat:String = ChartEngine.detectFormat(songData.song?.format);
+    songChartData.detectedFormat = detectedFormat;
+    songChartData.engineVersion = ChartEngine.resolveEngineVersion(detectedFormat);
 
     // Psych 1.0+ charts ship the must-hit side folded into the note lane; vanilla does not.
     var lanesFolded:Bool = lanesFoldedByPsych(songData);
@@ -409,7 +415,7 @@ class FNFLegacyImporter
   static function lanesFoldedByPsych(songData:FNFLegacyData):Bool
   {
     var format:Null<String> = songData.song?.format;
-    return format != null && format.startsWith('psych_v1');
+    return ChartEngine.resolveLanesFolded(format != null && format.startsWith('psych_v1'));
   }
 
   static function migrateNoteSections(input:Array<LegacyNoteSection>, lanesFolded:Bool):Array<SongNoteData>

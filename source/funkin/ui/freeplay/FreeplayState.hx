@@ -41,7 +41,10 @@ import funkin.modding.ContentSourceUtil;
 import funkin.modding.PsychModHandler;
 import funkin.modding.events.ScriptEvent;
 import funkin.modding.events.ScriptEventDispatcher;
+import funkin.play.PlayState;
 import funkin.play.PlayStatePlaylist;
+import funkin.play.Replay;
+import funkin.play.Replay.ReplaySave;
 import funkin.play.scoring.Scoring;
 import funkin.play.scoring.Scoring.ScoringRank;
 import funkin.play.song.Song;
@@ -69,6 +72,7 @@ import funkin.ui.transition.stickers.StickerSubState;
 import funkin.ui.theme.ThemePresets;
 import funkin.ui.theme.ThemeState;
 import funkin.util.HapticUtil;
+import funkin.util.L10n;
 import funkin.util.MathUtil;
 import funkin.util.SortUtil;
 import openfl.display.BlendMode;
@@ -186,6 +190,29 @@ class FreeplayState extends MusicBeatSubState
    * 所以两边手感一致，不再「一格一格硬跳」。
    */
   var curSelectedTarget:Float = 0;
+
+  // ---- NOVA 行卡片：自由滚动列表（仿 source-nf MouseMove）----
+  /** 列表首行（members[0]）当前的顶部 Y；所有行按 `listScrollY + index * rowStep` 排布。 */
+  var listScrollY:Float = 0;
+
+  /** 列表滚动目标（滚轮/拖动/键盘居中都会改它，再非线性缓动到 `listScrollY`）。 */
+  var listScrollTargetY:Float = 0;
+
+  /** 松手后的惯性速度（px/s）。 */
+  var listScrollVelocity:Float = 0;
+
+  var listScrollInitialized:Bool = false;
+
+  // 拖动/滚轮手势（右半屏，与 source-nf 的 mouseLimit 一致）
+  var listDragPending:Bool = false;
+  var listDragging:Bool = false;
+  var listDragStartY:Float = 0;
+  var listDragLastY:Float = 0;
+  var listDragStartTick:Float = 0;
+  var listDragDistance:Float = 0;
+  var listDragVelocity:Float = 0;
+  /** 这次松手是拖动结束：吞掉随后的「点击卡片」，避免拖完误进歌。 */
+  var listSuppressClick:Bool = false;
 
   /** 平滑滚动的收敛速度（越大越快停）。和 `FlatScroll.SMOOTH_RATE` 保持同一量级。
    *  22 让一次翻页约 0.1s 到位，比原来的 14 明显跟手，又不会硬跳。 */
@@ -518,10 +545,10 @@ class FreeplayState extends MusicBeatSubState
   var panelStatKey:String = '';
 
   /** 详情面板尺寸。 */
-  static inline final NOVA_PANEL_X:Float = 26;
+  static inline final NOVA_PANEL_X:Float = 0;
 
-  static inline final NOVA_PANEL_Y:Float = 62;
-  static inline final NOVA_PANEL_WIDTH:Int = 536;
+  static inline final NOVA_PANEL_Y:Float = 0;
+  static inline final NOVA_PANEL_WIDTH:Int = 640;
 
   /**
    * 底部斜切功能条（返回 / 选项 / 模组 / 角色 / 编辑器 / 重置 / 随机）。
@@ -531,8 +558,11 @@ class FreeplayState extends MusicBeatSubState
    */
   var bottomBar:Null<FreeplayBottomBar> = null;
 
-  /** 搜索框尺寸。 */
-  static inline final NOVA_SEARCH_HEIGHT:Int = 42;
+  /** 搜索框位置与尺寸（仿截图：右上角斜切暗块里的圆角输入框）。 */
+  static inline final NOVA_SEARCH_X:Float = 700;
+  static inline final NOVA_SEARCH_Y:Float = 18;
+  static inline final NOVA_SEARCH_WIDTH:Int = 572;
+  static inline final NOVA_SEARCH_HEIGHT:Int = 52;
 
   /** 从主菜单进来时，帘幕扫出（露出本界面）的时长。要和主菜单那边的 `cover` 时长错开档位。 */
   static inline final REVEAL_DURATION:Float = 0.34;
@@ -659,15 +689,7 @@ class FreeplayState extends MusicBeatSubState
 
     if (backdrop != null) backdrop.setAccent(accent);
     if (detailPanel != null) detailPanel.setAccent(accent);
-
-    // 行卡片：选中的那一行整块变色，其余保持深底。
-    if (grpCapsules != null)
-    {
-      for (capsule in grpCapsules.members)
-      {
-        capsule?.setRowAccent(accent);
-      }
-    }
+    // 行卡片的底色在 SongMenuItem.refreshRow() 里按每首歌单独取色，这里不再统一覆盖成当前角色色。
   }
 
   /**
@@ -683,6 +705,23 @@ class FreeplayState extends MusicBeatSubState
 
     if (albumRoll != null) albumRoll.visible = show;
     if (albumVisualizer != null) albumVisualizer.visible = show;
+  }
+
+  /**
+   * 播放选中的本地回放：设好回放路径与模式，然后走正常进歌流程。
+   */
+  function watchReplay(rsdPath:String):Void
+  {
+    if (rsdPath == null || rsdPath.length == 0) return;
+
+    final record = ReplaySave.loadStateRecord(rsdPath);
+    if (record == null) return;
+
+    commitPendingSelection();
+
+    PlayState.replayMode = true;
+    Replay.preparedPath = rsdPath;
+    capsuleOnConfirmDefault(currentCapsule, null, true);
   }
 
   /**
@@ -727,21 +766,21 @@ class FreeplayState extends MusicBeatSubState
    */
   function createNovaDetailPanel():Void
   {
-    // 底部让出一条功能条的高度，否则面板最后一栏（本地的成绩列表）会被斜切色块压住。
-    final panelHeight:Int = Std.int(FlxG.height - NOVA_PANEL_Y - FreeplayBottomBar.RESERVED_HEIGHT - 8);
+    final panelHeight:Int = Std.int(FlxG.height - FreeplayBottomBar.RESERVED_HEIGHT - 8);
     detailPanel = new FreeplayDetailPanel(NOVA_PANEL_X, NOVA_PANEL_Y, NOVA_PANEL_WIDTH, panelHeight);
     detailPanel.onOpenSettings = openSongSettings;
+    detailPanel.onPlayReplay = watchReplay;
     // 触摸判定要以面板真正画在的那台相机为准（见 `FreeplayDetailPanel.tickSpeedEntry`）。
     detailPanel.assignedCamera = funnyCam;
     // 难度贴图宽度随难度变（EASY/ERECT 的原图宽不一样），箭头要跟着重排。
     detailPanel.onDifficultyLayoutChanged = layoutNovaDifficultyArrows;
     add(detailPanel);
 
-    // 跟行的实际位置对齐（行是「右端伸出屏幕外」的，左端取 `rowLeftX()`）。
-    chartCountText = new FlxText(SongMenuItem.rowLeftX(), 110, 0, '', 14);
+    // 搜索框下方的谱面数量（截图里的 “27 charts”）。
+    chartCountText = new FlxText(NOVA_SEARCH_X + 12, NOVA_SEARCH_Y + NOVA_SEARCH_HEIGHT + 14, 0, '', 17);
     chartCountText.font = Paths.UI_FONT_PATH;
-    chartCountText.color = 0xFF9FB3D4;
-    chartCountText.text = '共 0 首';
+    chartCountText.color = 0xFFFFFFFF;
+    chartCountText.text = L10n.t('freeplay.ui_charts_4c1e2a', [0]);
     add(chartCountText);
   }
 
@@ -753,32 +792,32 @@ class FreeplayState extends MusicBeatSubState
    */
   function createNovaSearchField():Void
   {
-    final fieldX:Float = SongMenuItem.rowLeftX();
-    final fieldY:Float = 62;
+    // 搜索框背后的斜切暗块（仿 source-nf 的 selectedBG）：顶边右倾、右侧贴出屏幕。
+    final slantArt = SkewArt.getFill(680, 90, 20, -10, 0x66000000);
+    if (slantArt != null)
+    {
+      final slantBg:FlxSprite = new FlxSprite(FlxG.width - slantArt.width + 95, -20, slantArt);
+      slantBg.scrollFactor.set(0, 0);
+      slantBg.active = false;
+      add(slantBg);
+    }
 
-    searchButton = new FlxSpriteGroup(fieldX, fieldY);
+    searchButton = new FlxSpriteGroup(NOVA_SEARCH_X, NOVA_SEARCH_Y);
 
-    final bgSprite:FlxSprite = new FlxSprite(0, 0, RoundRectArt.getFill(Std.int(SongMenuItem.ROW_VISIBLE_WIDTH), NOVA_SEARCH_HEIGHT, 10, 0x99101628));
+    final bgSprite:FlxSprite = new FlxSprite(0, 0, RoundRectArt.getFill(NOVA_SEARCH_WIDTH, NOVA_SEARCH_HEIGHT, 12, 0x59000000));
     searchButton.add(bgSprite);
 
-    final borderSprite:FlxSprite = new FlxSprite(0, 0, RoundRectArt.getOutline(Std.int(SongMenuItem.ROW_VISIBLE_WIDTH), NOVA_SEARCH_HEIGHT, 10, 1, 0x33FFFFFF));
+    final borderSprite:FlxSprite = new FlxSprite(0, 0, RoundRectArt.getOutline(NOVA_SEARCH_WIDTH, NOVA_SEARCH_HEIGHT, 12, 1, 0x2EFFFFFF));
     searchButton.add(borderSprite);
 
-    // 放大镜图标：`publicui/search.png`。素材是黑色线条，`PublicUiIcons` 会把它染成浅蓝
-    // （`FlxSprite.color` 是乘色，黑 × 任何颜色还是黑，染不白）。
-    final lens:Null<FlxSprite> = funkin.ui.publicui.PublicUiIcons.sprite('search', 0xFFAEC2E2, 18, 15, (NOVA_SEARCH_HEIGHT - 18) * 0.5);
+    // 放大镜图标：`publicui/search.png`。素材是黑色线条，`PublicUiIcons` 会把它染成浅色。
+    final lens:Null<FlxSprite> = funkin.ui.publicui.PublicUiIcons.sprite('search', 0xFFE6EEFF, 20, 16, (NOVA_SEARCH_HEIGHT - 20) * 0.5);
     if (lens != null) searchButton.add(lens);
 
-    final label:FlxText = new FlxText(42, 11, 0, '搜索歌曲', 17);
+    final label:FlxText = new FlxText(46, 14, 0, L10n.t('freeplay.ui_搜索歌曲_9d1a0f'), 20);
     label.font = Paths.UI_FONT_PATH;
-    label.color = 0xFFC7D6EE;
+    label.color = 0xFFF2F6FF;
     searchButton.add(label);
-
-    final hint:FlxText = new FlxText(0, 13, 0, '按 / 输入关键字', 12);
-    hint.font = Paths.UI_FONT_PATH;
-    hint.color = 0xFF6C7FA5;
-    hint.x = SongMenuItem.ROW_VISIBLE_WIDTH - 16 - hint.width;
-    searchButton.add(hint);
 
     searchButton.visible = false;
     add(searchButton);
@@ -872,6 +911,9 @@ class FreeplayState extends MusicBeatSubState
 
   override function create():Void
   {
+    // 仿 NovaFlare：回到选歌界面时清掉 Pause 菜单里的强制谱面引擎覆盖。
+    funkin.data.song.ChartEngine.reset();
+
     // LAN 联机：客端停在自由游玩时，房主一选歌就能自动跟着进。
     // 会话本身在菜单里已经建好，这里只接管「收到选歌」的回调。
     //
@@ -983,22 +1025,7 @@ class FreeplayState extends MusicBeatSubState
     // DJ 已按需求移除：`dj` 保持 null，所有 `dj?.` 调用都会自动变成空操作，
     // 开场也就直接走 onDJIntroDone()。
 
-    #if FEATURE_TOUCH_CONTROLS
-    capsuleHitbox.cameras = [funnyCam];
-    capsuleHitbox.active = false;
-
-    if (NOVA_LAYOUT)
-    {
-      // 行卡片贴在右侧一列：滚动/点击的判定区跟着挪过去，否则手指划在列表上不会滚。
-      capsuleHitbox.x = SongMenuItem.rowLeftX() - 20;
-      capsuleHitbox.y = SongMenuItem.ROW_TOP - 20;
-      capsuleHitbox.width = SongMenuItem.ROW_VISIBLE_WIDTH + 40;
-      // 底边收到功能条上面：否则手指按底部按钮时会被判定成「在歌单上按下」，触发拖动。
-      capsuleHitbox.height = FlxG.height - SongMenuItem.ROW_TOP + 10 - FreeplayBottomBar.RESERVED_HEIGHT;
-    }
-
-    add(capsuleHitbox);
-    #end
+    // 滚动判定区已移除：现在不再支持拖拽列表滚动，改为「点一下选中、再点一下进歌」。
 
     add(grpDifficulties);
     add(difficultyDots);
@@ -1158,10 +1185,7 @@ class FreeplayState extends MusicBeatSubState
     if (NOVA_LAYOUT)
     {
       createNovaSearchField();
-      // 来源分页（全部 / 原版 / Psych / V-Slice），摆在搜索条上方那一条空档里。
-      createSourceTabs();
-      // 「你知道吗」：摆在左侧详情面板上方那条空档里（和右侧来源分页同一条水平线）。
-      createDailyQuote();
+      // 截图里没有来源分页和每日一言；保留方法但 NOVA 布局不再创建。
     }
     else
     {
@@ -1173,7 +1197,7 @@ class FreeplayState extends MusicBeatSubState
       final legacyLens:Null<FlxSprite> = funkin.ui.publicui.PublicUiIcons.sprite('search', 0xFFD0D0D0, 16, 30, 9);
       if (legacyLens != null) searchButton.add(legacyLens);
 
-      var searchBtnTxt = new FlxText(0, 6, 180, '[ 搜索歌曲 ]', 24);
+      var searchBtnTxt = new FlxText(0, 6, 180, '[ ' + L10n.t('freeplay.ui_搜索歌曲_9d1a0f') + ' ]', 24);
       searchBtnTxt.alignment = FlxTextAlign.CENTER;
       searchBtnTxt.font = Paths.UI_FONT_PATH;
       searchBtnTxt.color = 0xFFD0D0D0;
@@ -2544,6 +2568,9 @@ class FreeplayState extends MusicBeatSubState
 
     lerpScoreDisplays();
 
+    // NOVA 行列表：自由滚动（拖动/滚轮惯性/非线性缓动）独立于选中，每帧都要推进。
+    if (NOVA_LAYOUT) updateListScroll(elapsed);
+
     handleInputs(elapsed);
 
     // 随机抽签期间 `handleInputs()` 第一行就会因为 `Exiting` 状态直接 return ——
@@ -2686,7 +2713,12 @@ class FreeplayState extends MusicBeatSubState
 
     // 详情面板上的「设置」胶囊先吃这一下。不进 `FEATURE_TOUCH_CONTROLS` 块：桌面版没有
     // 这个宏，但鼠标在桌面就是 `TouchUtil` 的 `touch`，点击一样要能打开设置。
-    if (detailPanel != null && subState == null) detailPanel.tickSpeedEntry();
+    if (detailPanel != null && subState == null)
+    {
+      final speedEntryConsumed:Bool = detailPanel.tickSpeedEntry();
+      final replayConsumed:Bool = detailPanel.tickReplay();
+      if (speedEntryConsumed || replayConsumed) return;
+    }
 
     // 「你知道吗」：只有失败 / 空数据状态下这一下点击才算「重试」（命中判定在条自己身上，
     // 成功/加载中会直接返回 false，不影响别的操作）。
@@ -2695,16 +2727,19 @@ class FreeplayState extends MusicBeatSubState
     // 右缘滚动条：先于胶囊触摸处理，按下滑块的那一下不能再落到行卡片上。
     handleSongScrollbarInput();
 
+    // 点击列表行：未选中则选中；再点一次已选中的行直接进入歌曲（桌面鼠标与触屏共用）。
+    handleSongItemClick();
+
     #if FEATURE_TOUCH_CONTROLS
-    handleTouchCapsuleClick();
     handleTouchFavoritesAndDifficulties();
-    handleTouchSelectionScroll(elapsed);
     #end
 
     handleDirectionalInput(elapsed);
 
-    if (FlxG.mouse.wheel != 0)
+    if (FlxG.mouse.wheel != 0 && !NOVA_LAYOUT)
     {
+      // 旧布局：滚轮按行切换选中。NOVA 布局下滚轮由 `updateListScroll()` 做自由滚动，
+      // 不改变选中行（仿 source-nf 的 MouseMove）。
       // 很多鼠标一档 delta 就是 ±3（触控板是密集的 ±1）。以前用 `bound(..., -1, 1)` 把整档
       // 压成 1 行 ⇒ 一档只滚一格，长歌单里几乎滚不动。这里按真实档位放行（上限 3 行），
       // 按住 Shift 再乘 4。
@@ -3047,6 +3082,53 @@ class FreeplayState extends MusicBeatSubState
       return;
     }
     #end
+  }
+
+  /**
+   * 点击歌曲卡片：未选中时先选中；已经选中时再点一次直接进歌。
+   * 桌面鼠标与触屏都走这里（不再依赖 `FEATURE_TOUCH_CONTROLS`）。
+   */
+  function handleSongItemClick():Void
+  {
+    if (grpCapsules == null || curSelected < 0) return;
+    if (!TouchUtil.pressAction()) return;
+
+    // 这次松手是拖动列表的收尾：不要把「松手」误判成点击卡片。
+    if (listSuppressClick)
+    {
+      listSuppressClick = false;
+      return;
+    }
+
+    // 点在底部功能条/暗条上的那一下不选歌（底部按钮自己会在 update 里处理）。
+    final pointerY:Float = (TouchUtil.touch != null) ? TouchUtil.touch.y : -1;
+    if (pointerY >= FlxG.height - FreeplayBottomBar.RESERVED_HEIGHT) return;
+
+    for (i in 0...grpCapsules.members.length)
+    {
+      final capsule:Null<SongMenuItem> = grpCapsules.members[i];
+      if (capsule == null || !capsule.visible) continue;
+      if (capsule.theActualHitbox == null) continue;
+      if (!TouchUtil.overlaps(capsule.theActualHitbox, funnyCam)) continue;
+
+      if (i == curSelected)
+      {
+        commitPendingSelection();
+        currentCapsule.onConfirm();
+      }
+      else
+      {
+        pendingSelection = -1;
+        selectionIdleTimer = 0;
+        curSelected = i;
+        curSelectedTarget = i;
+        // 点击选中只改高亮与详情，不把列表强行滚回固定中心槽位。
+        changeSelection(0);
+        FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.4);
+        HapticUtil.vibrate(0, 0.01, 0.5);
+      }
+      return;
+    }
   }
 
   #if FEATURE_TOUCH_CONTROLS
@@ -4062,8 +4144,15 @@ class FreeplayState extends MusicBeatSubState
   /**
    * Called when hitting ENTER to play the song.
    */
-  function capsuleOnConfirmDefault(cap:SongMenuItem, ?targetInstId:String):Void
+  function capsuleOnConfirmDefault(cap:SongMenuItem, ?targetInstId:String, fromReplay:Bool = false):Void
   {
+    // 正常进歌时清掉回放标记；从回放列表点进来（fromReplay = true）则保留。
+    if (!fromReplay)
+    {
+      PlayState.replayMode = false;
+      Replay.preparedPath = null;
+    }
+
     #if sys
     // 联机时**只有房主能定歌**：客端若在这里自己开一首，房主那边也在开自己选的，
     // 于是两人各进一首不一样的歌（这正是「双方歌曲不一致」的另一种来源）。
@@ -4208,23 +4297,33 @@ class FreeplayState extends MusicBeatSubState
         }
         #end
 
+        // 单曲设置：练习/自动游玩/播放倍率等随选歌一起带进 PlayState。
+        final settingsKey:String = Preferences.songScrollSpeedKey(targetSong?.id, currentVariation);
+        final replayPlay:Bool = fromReplay || Replay.preparedPath != null;
+        var songPractice:Bool = !replayPlay && Preferences.getSongPractice(settingsKey);
+        var songBotplay:Bool = Preferences.getSongBotplay(settingsKey);
+        var songMirrored:Bool = false;
+        #if FEATURE_DEBUG_FUNCTIONS
+        if (FlxG.keys.pressed.SHIFT) songBotplay = true;
+        if (FlxG.keys.pressed.CONTROL) songMirrored = true;
+        #end
+        if (replayPlay)
+        {
+          songPractice = false;
+          songBotplay = false;
+          songMirrored = false;
+        }
+
         LoadingState.loadPlayState({
           targetSong: targetSong,
           targetDifficulty: currentDifficulty,
           targetVariation: currentVariation,
           targetInstrumental: targetInstId,
-          practiceMode: false,
+          practiceMode: songPractice,
           minimalMode: false,
-
-          #if FEATURE_DEBUG_FUNCTIONS
-          botPlayMode: FlxG.keys.pressed.SHIFT, mirrored: FlxG.keys.pressed.CONTROL,
-          #else
-          botPlayMode: false,
-          #end
-          // TODO: Make these an option! It's currently only accessible via chart editor.
-          // startTimestamp: 0.0,
-          // playbackRate: 0.5,
-          // botPlayMode: true,
+          playbackRate: Preferences.getSongPlaybackRate(settingsKey),
+          botPlayMode: songBotplay,
+          mirrored: songMirrored
         }, true);
       });
     });
@@ -4420,15 +4519,19 @@ class FreeplayState extends MusicBeatSubState
     {
       selectionSnapped = true;
       curSelectedFloat = curSelectedTarget;
+      if (NOVA_LAYOUT) centerRowFor(Std.int(curSelectedTarget), true);
       layoutCapsulesForScroll();
       // 首帧直接拍到位时镜头也必须一起归位，否则会看到「镜头从上一首滑过来」。
       resetCameraFollow();
       return;
     }
 
-    #if FEATURE_TOUCH_CONTROLS
-    if (TouchUtil.pressed || FlxG.touches.flickManager.initialized) return;
-    #end
+    // 抽签动画期间选中索引一直在跳：让自由滚动列表跟着目标行居中，
+    // 抽奖机才有「卡片滚过去」的观感。
+    if (NOVA_LAYOUT && rouletteActive)
+    {
+      centerRowFor(Std.int(curSelectedTarget), false);
+    }
 
     final distance:Float = curSelectedTarget - curSelectedFloat;
 
@@ -4442,7 +4545,9 @@ class FreeplayState extends MusicBeatSubState
       return;
     }
 
-    curSelectedFloat += distance * (1 - Math.exp(-elapsed * SELECT_SCROLL_RATE));
+    // 非线性滚动：距离越远推进越快（缓出），接近目标准确收敛，不会「一格一格匀速挪」。
+    final rate:Float = SELECT_SCROLL_RATE * (0.55 + Math.min(1.25, Math.abs(distance)) * 0.85);
+    curSelectedFloat += distance * (1 - Math.exp(-elapsed * rate));
 
     if (Math.abs(curSelectedTarget - curSelectedFloat) < 0.002) curSelectedFloat = curSelectedTarget;
 
@@ -4538,8 +4643,207 @@ class FreeplayState extends MusicBeatSubState
   {
     if (funnyCam != null) funnyCam.scroll.set(0, 0);
     lastCullScrollY = 0;
+    // 新歌单/换难度/首次进入：把自由滚动列表对齐到当前选中行，避免沿用旧歌单的滚动位置。
+    if (NOVA_LAYOUT)
+    {
+      centerRowFor(curSelected, true);
+    }
     layoutCapsulesForScroll();
     cullOffscreenCapsules();
+  }
+
+  // ------------------------------------------------------------------
+  // 自由滚动列表（仿 source-nf 的 MouseMove：列表没有固定选中槽位）
+  // ------------------------------------------------------------------
+
+  /** 列表可滚动区域的首行顶部上限 / 末行底部下限。 */
+  function listScrollBounds():{min:Float, max:Float}
+  {
+    final rowStep:Float = capsuleRowStep();
+    final count:Int = (grpCapsules != null) ? grpCapsules.members.length : 0;
+    if (count <= 0 || rowStep <= 0) return {min: 0, max: 0};
+
+    final viewTop:Float = 92;
+    final viewBottom:Float = FlxG.height - FreeplayBottomBar.RESERVED_HEIGHT - 6;
+    final maxScroll:Float = viewTop;
+    final minScroll:Float = viewBottom - SongMenuItem.ROW_HEIGHT - (count - 1) * rowStep;
+
+    if (minScroll > maxScroll)
+    {
+      final mid:Float = (minScroll + maxScroll) * 0.5;
+      return {min: mid, max: mid};
+    }
+    return {min: minScroll, max: maxScroll};
+  }
+
+  /** 把 `grpCapsules` 中的第 `memberIndex` 行移到屏幕垂直中心的目标滚动值。 */
+  function centerRowFor(memberIndex:Int, snap:Bool):Void
+  {
+    if (!NOVA_LAYOUT || grpCapsules == null) return;
+
+    final rowStep:Float = capsuleRowStep();
+    if (rowStep <= 0) return;
+
+    final centerY:Float = (FlxG.height - SongMenuItem.ROW_HEIGHT) * 0.5;
+    listScrollTargetY = centerY - memberIndex * rowStep;
+    listScrollVelocity = 0;
+
+    if (snap)
+    {
+      listScrollY = listScrollTargetY;
+      listScrollInitialized = true;
+    }
+  }
+
+  /**
+   * 自由滚动列表每帧推进（由 `update()` 调，不依赖是否可交互，进场/子状态里也能平滑收敛）。
+   * 轮子/拖动只改滚动位移，不改 `curSelected`；选中态跟着被点中的那一行，
+   * 不再强制把选中行钉在屏幕中央的固定槽位。
+   */
+  function updateListScroll(elapsed:Float):Void
+  {
+    if (!NOVA_LAYOUT || grpCapsules == null || grpCapsules.members.length == 0) return;
+
+    final rowStep:Float = capsuleRowStep();
+    if (rowStep <= 0) return;
+
+    if (!listScrollInitialized)
+    {
+      centerRowFor(curSelected, true);
+    }
+
+    handleListFreeScroll(elapsed);
+
+    final bounds = listScrollBounds();
+
+    // 惯性（松手后继续滑，指数衰减）。
+    if (!listDragging && Math.abs(listScrollVelocity) > 1)
+    {
+      listScrollTargetY += listScrollVelocity * elapsed;
+      listScrollVelocity *= Math.exp(-elapsed * 6.5);
+      if (Math.abs(listScrollVelocity) < 6) listScrollVelocity = 0;
+    }
+
+    // 越界时非线性回弹（不硬夹死，保留 source-nf 的弹性手感）。
+    if (listScrollTargetY < bounds.min)
+    {
+      final over:Float = bounds.min - listScrollTargetY;
+      listScrollTargetY = bounds.min - over * Math.exp(-elapsed * 16);
+      if (over < 0.4) listScrollTargetY = bounds.min;
+      listScrollVelocity *= 0.55;
+    }
+    else if (listScrollTargetY > bounds.max)
+    {
+      final over:Float = listScrollTargetY - bounds.max;
+      listScrollTargetY = bounds.max + over * Math.exp(-elapsed * 16);
+      if (over < 0.4) listScrollTargetY = bounds.max;
+      listScrollVelocity *= 0.55;
+    }
+
+    // 非线性缓出：距离越远追得越快，近了精确落位。
+    final distance:Float = listScrollTargetY - listScrollY;
+    if (Math.abs(distance) > 0.01)
+    {
+      final rate:Float = 18 * (0.55 + Math.min(1.6, Math.abs(distance) / (rowStep * 3)) * 0.9);
+      listScrollY += distance * (1 - Math.exp(-elapsed * rate));
+      if (Math.abs(listScrollTargetY - listScrollY) < 0.05) listScrollY = listScrollTargetY;
+    }
+    else if (listScrollY != listScrollTargetY)
+    {
+      listScrollY = listScrollTargetY;
+    }
+
+    layoutCapsulesForScroll();
+  }
+
+  /**
+   * 鼠标滚轮 / 按住拖动 / 惯性（对应 source-nf 的 `MouseMove`）。
+   * 只在右侧列表区域生效：x ∈ [60% 屏宽, 屏宽]，y 避开顶部搜索区和底部功能条。
+   */
+  function handleListFreeScroll(elapsed:Float):Void
+  {
+    final mouse = FlxG.mouse;
+    final canScroll:Bool = uiStateMachine.canInteract() && subState == null && !searchBar.isOpen && !rouletteActive;
+
+    if (!canScroll)
+    {
+      listDragPending = false;
+      listDragging = false;
+      listSuppressClick = false;
+      return;
+    }
+
+    final inListArea:Bool = mouse.x >= FlxG.width * 0.6 && mouse.y >= 84 && mouse.y <= FlxG.height - FreeplayBottomBar.RESERVED_HEIGHT;
+
+    if (mouse.justPressed && inListArea)
+    {
+      listDragPending = true;
+      listDragging = false;
+      listDragStartY = mouse.y;
+      listDragLastY = mouse.y;
+      listDragStartTick = FlxG.game.ticks;
+      listDragDistance = 0;
+      listDragVelocity = 0;
+      listSuppressClick = false;
+    }
+
+    if (listDragPending && mouse.pressed)
+    {
+      final held:Float = FlxG.game.ticks - listDragStartTick;
+      final moved:Float = Math.abs(mouse.y - listDragStartY);
+      if (held >= 90 || moved >= 10)
+      {
+        listDragPending = false;
+        listDragging = true;
+        listDragLastY = mouse.y;
+        listDragDistance = moved;
+        listDragVelocity = 0;
+        listScrollVelocity = 0;
+      }
+    }
+
+    // 滚轮：只滚列表，不换选中行（这就是「没有固定选中区域」的核心）。
+    if (mouse.wheel != 0 && inListArea)
+    {
+      listScrollTargetY += mouse.wheel * 120;
+      listScrollVelocity *= 0.35;
+      listSuppressClick = false;
+    }
+
+    if (listDragging)
+    {
+      if (mouse.pressed)
+      {
+        final delta:Float = mouse.y - listDragLastY;
+        listDragLastY = mouse.y;
+
+        if (delta != 0)
+        {
+          listScrollTargetY += delta;
+          // 直接跟手一部分，剩下的交给缓动，拖动不会「粘手」也不会硬跳。
+          listScrollY += delta * 0.72;
+          listDragDistance += Math.abs(delta);
+          final frameVel:Float = delta / Math.max(elapsed, 0.001);
+          listDragVelocity = listDragVelocity * 0.55 + frameVel * 0.45;
+          if (listDragDistance > 8) listSuppressClick = true;
+        }
+      }
+      else
+      {
+        listDragging = false;
+        listScrollVelocity = Math.max(-2400, Math.min(2400, listDragVelocity * 0.72));
+      }
+    }
+
+    if (mouse.justReleased)
+    {
+      listDragPending = false;
+      if (listDragging)
+      {
+        listDragging = false;
+        listScrollVelocity = Math.max(-2400, Math.min(2400, listDragVelocity * 0.72));
+      }
+    }
   }
 
   /**
@@ -4668,32 +4972,62 @@ class FreeplayState extends MusicBeatSubState
     final memberCount:Int = grpCapsules.members.length;
     if (memberCount <= 0 || rowStep <= 0) return;
 
-    // Match SongRect: keep the selected song centered and move every other row
-    // relative to it. members[0] is the Random row; members[1] is song index 0.
     final centerY:Float = (FlxG.height - SongMenuItem.ROW_HEIGHT) * 0.5;
-    final selectedFloat:Float = curSelectedFloat;
-    final visibleRadius:Float = FlxG.height / rowStep + 3;
-    final firstIndex:Int = Std.int(Math.max(0, Math.floor(selectedFloat + 1 - visibleRadius)));
-    final endIndex:Int = Std.int(Math.min(memberCount, Math.ceil(selectedFloat + 1 + visibleRadius)));
 
-    for (index in firstIndex...endIndex)
+    if (NOVA_LAYOUT)
     {
-      final capsule:Null<SongMenuItem> = grpCapsules.members[index];
-      if (capsule == null) continue;
+      // 自由滚动列表（仿 source-nf）：行位置完全由 listScrollY 决定，
+      // 选中只是高亮态，不占据某个固定槽位。
+      if (!listScrollInitialized)
+      {
+        centerRowFor(curSelected, true);
+      }
 
-      // The first member is Random. Song index 0 is member 1.
-      final rowOffset:Float = (index - 1) - selectedFloat;
-      capsule.targetPos.y = centerY + rowOffset * rowStep;
-      capsule.targetPos.x = capsuleTargetX(capsule, rowOffset);
+      final margin:Float = rowStep * 2;
+      final firstIndex:Int = Std.int(Math.max(0, Math.floor((-margin - listScrollY) / rowStep)));
+      final endIndex:Int = Std.int(Math.min(memberCount, Math.ceil((FlxG.height + margin - listScrollY) / rowStep) + 1));
 
-      final arc:Float = SongMenuItem.arcOffset(rowOffset, rowStep);
-      if (capsule.rowArcX != arc) capsule.rowArcX = arc;
+      for (index in firstIndex...endIndex)
+      {
+        final capsule:Null<SongMenuItem> = grpCapsules.members[index];
+        if (capsule == null) continue;
+
+        final screenY:Float = listScrollY + index * rowStep;
+        capsule.targetPos.y = screenY;
+        capsule.targetPos.x = capsuleTargetX(capsule, 0);
+
+        // 横向弧度按「离屏幕垂直中心多远」算，和选中行是谁无关（source-nf calcX）。
+        final arc:Float = SongMenuItem.arcOffset((screenY - centerY) / rowStep, rowStep);
+        if (capsule.rowArcX != arc) capsule.rowArcX = arc;
+      }
+    }
+    else
+    {
+      // 旧布局：保持选中行居中、其他行相对它偏移。
+      final selectedFloat:Float = curSelectedFloat;
+      final visibleRadius:Float = FlxG.height / rowStep + 3;
+      final firstIndex:Int = Std.int(Math.max(0, Math.floor(selectedFloat + 1 - visibleRadius)));
+      final endIndex:Int = Std.int(Math.min(memberCount, Math.ceil(selectedFloat + 1 + visibleRadius)));
+
+      for (index in firstIndex...endIndex)
+      {
+        final capsule:Null<SongMenuItem> = grpCapsules.members[index];
+        if (capsule == null) continue;
+
+        final rowOffset:Float = (index - 1) - selectedFloat;
+        capsule.targetPos.y = centerY + rowOffset * rowStep;
+        capsule.targetPos.x = capsuleTargetX(capsule, rowOffset);
+
+        final arc:Float = SongMenuItem.arcOffset(rowOffset, rowStep);
+        if (capsule.rowArcX != arc) capsule.rowArcX = arc;
+      }
+
+      updateHighlightFollow();
     }
 
     // With screen-space positioning the camera is always fixed at zero.
     if (funnyCam != null && funnyCam.scroll.y != 0) funnyCam.scroll.set(0, 0);
 
-    updateHighlightFollow();
     cullOffscreenCapsules();
   }
 
@@ -4724,8 +5058,8 @@ class FreeplayState extends MusicBeatSubState
     {
       if (capsule == null || !capsule.exists) continue;
       final rowOffset:Float = (index - 1) - curSelectedFloat;
-      final screenY:Float = centerY + rowOffset * rowStep;
-      if (screenY <= -rowStep || screenY >= FlxG.height) continue;
+      final screenY:Float = NOVA_LAYOUT ? (listScrollY + index * rowStep) : (centerY + rowOffset * rowStep);
+      if (screenY + SongMenuItem.ROW_HEIGHT <= 0 || screenY >= FlxG.height) continue;
 
       expected++;
       if (!capsule.visible) capsule.visible = true;
@@ -4737,6 +5071,7 @@ class FreeplayState extends MusicBeatSubState
       if (curSelected < 0 || curSelected >= grpCapsules.members.length - 1) curSelected = 0;
       curSelectedFloat = curSelected;
       curSelectedTarget = curSelected;
+      if (NOVA_LAYOUT) centerRowFor(curSelected, true);
       resetCameraFollow();
       for (capsule in grpCapsules.members)
       {
@@ -4805,9 +5140,9 @@ class FreeplayState extends MusicBeatSubState
       if (capsule == null) continue;
 
       final rowOffset:Float = (index - 1) - curSelectedFloat;
-      final screenY:Float = centerY + rowOffset * rowStep;
-      final onScreen:Bool = screenY > -margin && screenY < FlxG.height + margin;
-      final awake:Bool = screenY > -awakeMargin && screenY < FlxG.height + awakeMargin;
+      final screenY:Float = NOVA_LAYOUT ? (listScrollY + index * rowStep) : (centerY + rowOffset * rowStep);
+      final onScreen:Bool = screenY + SongMenuItem.ROW_HEIGHT > -margin && screenY < FlxG.height + margin;
+      final awake:Bool = screenY + SongMenuItem.ROW_HEIGHT > -awakeMargin && screenY < FlxG.height + awakeMargin;
 
       if (capsule.visible != onScreen) capsule.visible = onScreen;
       if (capsule.active != awake) capsule.active = awake;
@@ -4953,6 +5288,9 @@ class FreeplayState extends MusicBeatSubState
     pendingSelection = next;
     selectionIdleTimer = SELECT_COMMIT_DELAY;
     curSelectedTarget = next;
+
+    // 键盘选择时把目标行平滑移到视口中央（自由滚动状态下也仍然有明确的键盘焦点）。
+    if (NOVA_LAYOUT) centerRowFor(next, false);
 
     // 滚动反馈音在这里响（每格一次，和以前同频），提交时不再响第二遍。
     FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.4);
@@ -5364,6 +5702,15 @@ class FreeplayState extends MusicBeatSubState
     final hit:Null<FlxObject> = songScrollbarHit;
     if (track == null || thumb == null || hit == null) return;
 
+    // 新布局右侧是整块出血的卡片列，滚动条会压在卡片上；截图里没有它，NOVA 布局下直接隐藏。
+    if (NOVA_LAYOUT)
+    {
+      track.visible = false;
+      thumb.visible = false;
+      songScrollbarDragging = false;
+      return;
+    }
+
     // 用「活着的行」而不是 `countLiving()`：`killMembers()` 之后池子里还留着死行，
     // 数量一虚高，滑块长度和位置就全算错。
     var count:Int = 0;
@@ -5507,6 +5854,10 @@ class FreeplayState extends MusicBeatSubState
     // 触摸拖动那条路自己会改 `curSelectedFloat`，两边互不干扰。
     curSelectedTarget = curSelected;
 
+    // 跳转类操作（首/尾、排序切换等）传入非零 change：让自由滚动列表平滑跟到新选中行；
+    // 点击卡片传入的是 change = 0 —— 保持卡片原地选中，不强行拉回固定槽位。
+    if (NOVA_LAYOUT && change != 0) centerRowFor(curSelected, false);
+
     if (!prepForNewRank && curSelected != prevSelected) FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.4);
 
     var songScore:Null<SaveScoreData> = Save.instance.getSongScore(currentCapsule.freeplayData?.data.id ?? "", currentDifficulty, currentVariation);
@@ -5646,11 +5997,13 @@ class FreeplayState extends MusicBeatSubState
         {id:String, isPlayer:Bool} = resolveCharacterIcon(diff, data);
 
       return {
+        songId: song.id,
+        variation: diff.variation ?? currentVariation,
         title: data.fullSongName,
         artist: (song.songArtist != null
           && song.songArtist.length > 0
-          && song.songArtist != Constants.DEFAULT_ARTIST) ? song.songArtist : '未知曲师',
-        charter: (diff.charter != null && diff.charter.length > 0) ? diff.charter : '未知谱师',
+          && song.songArtist != Constants.DEFAULT_ARTIST) ? song.songArtist : L10n.t('freeplay.ui_未知曲师_3c7a12'),
+        charter: (diff.charter != null && diff.charter.length > 0) ? diff.charter : L10n.t('freeplay.ui_未知谱师_8d4f21'),
         difficulty: currentDifficulty,
         albumId: data.albumId,
         charIconId: icon.id,
@@ -5848,13 +6201,13 @@ class FreeplayState extends MusicBeatSubState
     }
   }
 
-  /** 更新右侧列表上方的「共 N 首」。 */
+  /** 更新右侧搜索框下方的谱面数量（截图里的 “27 charts”）。 */
   function updateChartCount():Void
   {
     if (chartCountText == null) return;
 
     final count:Int = Std.int(Math.max(0, currentFilteredSongs.length - 1));
-    chartCountText.text = '共 $count 首';
+    chartCountText.text = L10n.t('freeplay.ui_charts_4c1e2a', [count]);
   }
 
   /**
