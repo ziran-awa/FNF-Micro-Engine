@@ -37,10 +37,8 @@ _basegame_backup/
 # 注意：`source-codename/` 里的 codenamechain / originfunkin 等源码会被 project.hxp 直接
 # 加入编译源目录，必须随仓库提交；只有迁移出来的引擎覆盖副本（_engine_overrides）不参与编译。
 /source-nf/
-/source-p/
 /source-p073/
 /source-codename/_engine_overrides/
-/source-codename-engine/
 /source-online/
 /source-originFunkin/
 /novaflare/

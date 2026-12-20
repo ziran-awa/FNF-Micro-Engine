@@ -90,13 +90,18 @@ class LoadingState extends MusicBeatSubState
   /// 是否已经触发过切场景，防止重复。
   var completed:Bool = false;
 
-  function new(target:NextState, stopMusic:Bool, ?playParams:PlayStateParams)
+  function new(target:NextState, stopMusic:Bool, ?playParams:PlayStateParams, ?customAction:Void->Void)
   {
     super();
     this.target = target;
     this.playParams = playParams;
     this.stopMusic = stopMusic;
+    this.customAction = customAction;
   }
+
+  var customAction:Null<Void->Void>;
+  var customElapsed:Float = 0;
+  var customDuration:Float = 0.85;
 
   override function create():Void
   {
@@ -171,6 +176,12 @@ class LoadingState extends MusicBeatSubState
     tag.y = FlxG.height - tag.height - BAR_HEIGHT - 6;
     add(tag);
     tagText = tag;
+
+    if (customAction != null)
+    {
+      new FlxTimer().start(customDuration, _ -> onCustomTransitionDone());
+      return;
+    }
 
     initSongsManifest().onComplete(function(lib)
     {
@@ -453,8 +464,14 @@ class LoadingState extends MusicBeatSubState
     // CSS `animation: loading-1 infinite 0.75s linear;` → 360° / 0.75s 线性旋转。
     if (loadIcon != null) loadIcon.angle = (loadIcon.angle + (360 / SPINNER_PERIOD) * elapsed) % 360;
 
+    // 自定义转场：进度条在固定时长内走到 100%。
+    if (customAction != null)
+    {
+      customElapsed += elapsed;
+      intendedPercent = Math.min(1, customElapsed / customDuration);
+    }
     // 进度 = 已完成项 / 总项（`numRemaining` 会随着加载完成递减）。
-    if (callbacks != null && callbacks.length > 0)
+    else if (callbacks != null && callbacks.length > 0)
     {
       intendedPercent = 1 - callbacks.numRemaining / callbacks.length;
     }
@@ -596,8 +613,26 @@ class LoadingState extends MusicBeatSubState
     });
   }
 
+  function onCustomTransitionDone():Void
+  {
+    if (completed) return;
+    completed = true;
+    intendedPercent = 1;
+    curPercent = 1;
+    updateBar();
+    completeLoad();
+  }
+
   function completeLoad():Void
   {
+    if (customAction != null)
+    {
+      final action = customAction;
+      customAction = null;
+      action();
+      return;
+    }
+
     // Stop the instrumental.
     @:nullSafety(Off)
     if (stopMusic && FlxG.sound.music != null)
@@ -706,8 +741,54 @@ class LoadingState extends MusicBeatSubState
    * @param asSubState Whether to open as a substate rather than switching to the `PlayState`.
    * @param shouldStopMusic Whether to stop the current music while loading.
    */
+  /** 以 LoadingState 的视觉样式执行一次自定义转场（用于 Psych/CNE 的进入与退出）。 */
+  public static function transition(action:Void->Void, ?duration:Float = 0.85):Void
+  {
+    final state = new LoadingState(() -> new flixel.FlxState(), false, null, action);
+    final d:Float = duration == null ? 0.85 : duration;
+    state.customDuration = d;
+    FlxG.switchState(state);
+  }
+
   public static function loadPlayState(params:PlayStateParams, shouldStopMusic = false, asSubState = false, ?onConstruct:PlayState->Void):Void
   {
+    // 路线 2：全局 Codename 模式且存在配套 CNE 运行时，进入歌曲时交由其原版运行时启动；
+    // 菜单/设置等前端仍保留当前修改的 source，玩家可随时返回设置切回本体引擎。
+    #if sys
+    if (!asSubState && funkin.system.EngineMode.isCurrentModeRestricted())
+    {
+      final requestedSongId:Null<String> = params != null && params.targetSong != null ? params.targetSong.id : null;
+      if (!funkin.system.EngineMode.canRunSongInCurrentMode(requestedSongId))
+      {
+        trace('[EngineMode] Song "$requestedSongId" cannot run in ${funkin.system.EngineMode.currentMode()} mode, returning to Freeplay.');
+        FlxG.switchState(new funkin.ui.freeplay.FreeplayState());
+        return;
+      }
+    }
+    if (!asSubState && funkin.system.CneRuntime.canRun())
+    {
+      // 先切到 LoadingState 样式的转场状态，等旧前端状态销毁后再切换 CNE 资源根目录/清缓存。
+      LoadingState.transition(function()
+      {
+        funkin.system.CneRuntime.enterSong(params);
+      });
+      return;
+    }
+    if (!asSubState && funkin.system.PsychSourceRuntime.canRun())
+    {
+      // 先切到 LoadingState 样式的转场状态，避免在旧前端状态下切换 CWD 与 Psych 资源。
+      LoadingState.transition(function()
+      {
+        if (!funkin.system.PsychSourceRuntime.enterSong(params))
+        {
+          funkin.system.PsychSourceRuntime.restoreFrontend();
+          LoadingState.loadPlayState(params, shouldStopMusic, false, onConstruct);
+        }
+      });
+      return;
+    }
+    #end
+
     var daChart:Null<SongDifficulty> = params.targetSong?.getDifficulty(params.targetDifficulty ?? Constants.DEFAULT_DIFFICULTY,
       params.targetVariation ?? Constants.DEFAULT_VARIATION);
 

@@ -1,0 +1,15 @@
+Skin => 皮肤设置
+
+Note => 箭头皮肤设置
+
+noteSkin => 箭头类型
+NotesSubState => 箭头颜色设置
+NotesSubStateLegacy => 打开旧版 HSV 箭头颜色设置
+
+
+Splash => 溅射皮肤设置
+
+showSplash => 显示溅射效果
+splashSkin => 溅射类型
+splashSystem => 设置溅射着色方式，与箭头一致
+splashAlpha => 溅射透明度

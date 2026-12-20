@@ -1333,7 +1333,12 @@ class MainMenuState extends MusicBeatState
     list.push({
       icon: 'mods',
       label: L10n.t('menu.ui_模组_b58ac8'),
-      callback: function() startExitState(() -> new funkin.ui.mods.ModsMenu())
+      callback: function()
+      {
+        if (funkin.system.PsychSourceRuntime.openModsMenu(() -> new funkin.ui.mainmenu.MainMenuState())) return;
+        if (funkin.system.CneRuntime.openModsMenu(() -> new funkin.ui.mainmenu.MainMenuState())) return;
+        startExitState(() -> new funkin.ui.mods.ModsMenu());
+      }
     });
 
     // 在线模组浏览器：连 GameBanana 搜、下、解包到 mods/ 一条龙。

@@ -122,7 +122,8 @@ class Level implements IRegistryEntry<LevelData>
   function buildTitleText():FlxSprite
   {
     var label:FlxText = new FlxText(0, 0, 0, getTitle(), 64);
-    label.setFormat(Paths.uiFont(), 64, FlxColor.WHITE, CENTER, FlxColor.BLACK);
+    label.setFormat(Paths.UI_FONT_PATH, 64, FlxColor.WHITE, CENTER, flixel.text.FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+    label.borderSize = 2;
     label.updateHitbox();
 
     return label;

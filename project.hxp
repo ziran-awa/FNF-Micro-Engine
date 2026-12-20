@@ -34,7 +34,7 @@ class Project extends HXProject
    */
   static final VERSION:String = "0.8.5";
   static final CN_VERSION:String = "1.1.0";
-  static final ENGINE_VERSION:String = "0.1.0";
+  static final ENGINE_VERSION:String = "0.2.0";
 
   /**
    * The build's number and version code.
@@ -579,8 +579,58 @@ class Project extends HXProject
     // Tell Lime where to look for the game's source code.
     // If for some reason we have multiple source directories, we can add more entries here.
     this.sources.push(SOURCE_DIR);
-    // 仿 NovaFlare：把 Codename 的 source 作为额外源目录打包/编译。
-    this.sources.push(CODENAME_SOURCE_DIR);
+
+    // 把 Codename 运行时源码与其依赖直接打包进主工程（frontend 仍由 SOURCE_DIR 提供）。
+    // 顺序很重要：source-cne-compat 必须位于所有 Flixel/Lime/CNE 源码之后，用于覆盖 Flixel 6.1.1 的兼容层。
+    final cneSources:Array<String> = [
+      "source-cne-libs/hscript-improved",
+      "source-cne-libs/markdown",
+      "source-cne-libs/tjson",
+      "source-cne-libs/flixel-ui",
+      "source-cne-libs/flxsoundfilters",
+      "source-cne-libs/haxe-concurrent",
+      "source-cne-libs/hxWebSockets",
+      "source-cne-libs/crypto",
+      "source-cne-libs/trandom",
+      "source-cne-libs/spinehaxe",
+      "source-cne-libs/foxlite",
+      "source-cne-libs/modcharts",
+      "source-cne-libs/tink_core",
+      "source-cne-libs/crowplexus-lib",
+      "source-cne-libs/flxanimate-lib",
+      "source-cne-libs/funkinvis-lib",
+      "source-codename-engine",
+      "source-p",
+      "source-cne-compat"
+    ];
+    for (dir in cneSources) this.sources.push(dir);
+
+    // CNE 运行时宏定义
+    if (isMobile()) setHaxedef("TOUCH_CONTROLS");
+    setHaxedef("REGION");
+    setHaxedef("MOD_SUPPORT");
+    setHaxedef("TRANSLATIONS_SUPPORT");
+    setHaxedef("GLOBAL_SCRIPT");
+    setHaxedef("SOFTCODED_STATES");
+    setHaxedef("ALLOW_MULTITHREADING");
+    setHaxedef("USE_ADAPTED_ASSETS");
+    setHaxedef("SHOW_BUILD_ON_FPS");
+    setHaxedef("CODENAME_ENGINE_COMPAT");
+    // HScript 抽象/枚举静态成员与自定义类支持（CNE 脚本里大量使用 FlxColor.BLACK 等）
+    setHaxedef("HSCRIPT_ABSTRACT_SUPPORT");
+    setHaxedef("CUSTOM_CLASSES");
+    setHaxedef("STAR_CLASSES");
+    // modcharts 需要知道宿主引擎
+    setHaxedef("FM_ENGINE", "PSYCH");
+    setHaxedef("FM_ENGINE_VERSION", "0.7");
+
+    // Psych Engine 源码运行模式
+    setHaxedef("MODS_ALLOWED");
+    setHaxedef("LUA_ALLOWED");
+    setHaxedef("HSCRIPT_ALLOWED");
+    setHaxedef("VIDEOS_ALLOWED");
+    setHaxedef("desktop");
+    setHaxedef("flxanimate");
 
     // Templates stuff
     this.templatePaths.push(TEMPLATES_DIR);
@@ -1118,6 +1168,24 @@ class Project extends HXProject
     // These macros allow additions of new functionality to existing Flixel. -->
     addHaxeMacro("addMetadata('@:build(funkin.util.macro.FlxMacro.buildFlxBasic())', 'flixel.FlxBasic')");
     addHaxeMacro("addMetadata('@:build(funkin.util.macro.FlxMacro.buildFlxSprite())', 'flixel.FlxSprite')");
+
+    // Codename HScript：生成抽象/枚举的 _HSC 静态包装类、_HSX 自定义类，并把脚本可能用到的类拉进编译产物。
+    addHaxeMacro("hscript.macros.AbstractHandler.init()");
+    addHaxeMacro("codenamechain.macros.CNEAbstractHandler.init()");
+    // hscript-iris-improved（Psych 的 HScript 运行时）需要为 Iris 生成 RTTI 与星号类列表。
+    addHaxeMacro("crowplexus.iris.macro.StarClassesMacro.build()");
+    addHaxeMacro("include('codename.funkin.backend.utils')");
+    // Flixel 泛型/内联方法（如 FlxRandom.getObject）在 HScript 里按原名调用时不能被特化掉。
+    addHaxeMacro("addMetadata('@:build(codename.funkin.backend.system.macros.Macros.buildScriptGenericMethods())', 'flixel.math.FlxRandom')");
+    addHaxeMacro("addMetadata('@:build(codename.funkin.backend.system.macros.Macros.buildScriptGenericMethods())', 'flixel.util.FlxArrayUtil')");
+    addHaxeMacro("addMetadata('@:build(codename.funkin.backend.system.macros.Macros.buildScriptGenericMethods())', 'flixel.group')");
+    addHaxeMacro("addMetadata('@:build(codename.funkin.backend.system.macros.Macros.buildScriptGenericMethods())', 'flixel.system.frontEnds')");
+
+    // CNE 模组脚本会 import modchart.*，需要整包保留（跳过需要其它引擎前端的 adapter）。
+    addHaxeMacro("include('modchart', true, ['modchart.backend.standalone.adapters'])");
+    addHaxeMacro("addMetadata('@:build(modchart.backend.macros.Macro.buildFlxCamera())', 'flixel.FlxCamera')");
+    addHaxeMacro("addMetadata('@:build(modchart.backend.macros.Macro.buildFlxDrawTrianglesItem())', 'flixel.graphics.tile.FlxDrawTrianglesItem')");
+    addHaxeMacro("addMetadata('@:build(modchart.backend.macros.Macro.addModchartStorage())', 'flixel.FlxBasic')");
   }
 
   function configureOutputDir()
@@ -1485,6 +1553,10 @@ class Project extends HXProject
 
     addAssetLibrary("shared", shouldEmbed, shouldPreload);
     addAssetPath("assets/shared", "assets/shared", "shared", ["*"], exclude, shouldEmbed, "assets");
+
+    // 打包进游戏的 Psych 源码引擎资源：独立放在游戏根目录的 Psych/assets（不包含可游玩歌曲）。
+    addAssetLibrary("psychassets", false, false);
+    addAssetPath("Psych", "Psych", "psychassets", ["*"], exclude, false, "assets");
 
     // 菜单扩展素材（Freeplay 的行卡片 / 详情面板底板等）。挂到 default 库的 `images/` 下，
     // 这样代码里 `Paths.image('menuExtendHide/freeplay/song/mask')` 就能直接取到。

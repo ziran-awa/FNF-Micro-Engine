@@ -177,7 +177,7 @@ class FreeplayBottomBar extends FlxSpriteGroup
       final hit:Null<FlxObject> = i < hitboxes.length ? hitboxes[i] : null;
       if (hit == null) continue;
 
-      hit.setPosition(x + button.localX, y + button.localY);
+      button.applyBackgroundHitbox(hit, x, y);
       final usable:Bool = canPress && button.available;
       hit.active = usable;
 
@@ -238,6 +238,19 @@ class BottomBarButton
   final hoverColor:Int;
   final label:FlxText;
   final icon:Null<FlxSprite>;
+
+  /** 点击区域跟随当前背景（斜切圆角块）的实际位置与缩放。 */
+  public function applyBackgroundHitbox(hit:FlxObject, baseX:Float, baseY:Float):Void
+  {
+    final scaleX:Float = block.scale.x;
+    final scaleY:Float = block.scale.y;
+    final hitW:Float = block.width * scaleX;
+    final hitH:Float = block.height * scaleY;
+    final left:Float = block.x + block.origin.x * (1 - scaleX);
+    final top:Float = block.y + block.origin.y * (1 - scaleY);
+    hit.setPosition(baseX + localX + left, baseY + localY + top);
+    hit.setSize(hitW, hitH);
+  }
 
   public function new(x:Float, y:Float, width:Int, height:Int, spec:BottomBarSpec)
   {
@@ -319,8 +332,8 @@ class BottomBarButton
       visuals.add(bar);
     }
 
-    // 主题色图标（microui/freeplay/<key> 黑色剪影重上色）。
-    final ic:Null<FlxSprite> = spec.icon.length == 0 ? null : recolorIcon(spec.icon, spec.color, 25);
+    // 白色图标（microui/freeplay/<key> 黑色剪影重上白色）。
+    final ic:Null<FlxSprite> = spec.icon.length == 0 ? null : recolorIcon(spec.icon, 0xFFFFFFFF, 25);
     if (ic != null)
     {
       ic.x = centerX - ic.width * 0.5;

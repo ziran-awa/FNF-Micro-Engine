@@ -988,6 +988,9 @@ class FreeplayState extends MusicBeatSubState
 
       for (songId in level.getSongs())
       {
+        // Psych / Codename 模式下只保留对应引擎格式模组里的歌曲，隐藏 V-Slice 等其它格式歌曲。
+        if (!funkin.system.EngineMode.canRunSongInCurrentMode(songId)) continue;
+
         var song:Null<Song> = SongRegistry.instance.fetchEntry(songId, {variation: currentVariation});
 
         if (song == null)
@@ -3821,7 +3824,7 @@ class FreeplayState extends MusicBeatSubState
     // Set difficulty star count.
     albumRoll.setDifficultyStars(daSong?.data.getDifficulty(currentDifficulty, currentVariation)?.difficultyRating ?? 0);
 
-    currentCapsule.selected = true; // set selected again, so it can run its getter function to initialize movement
+    applySingleSelection(currentCapsule); // 同时保证其它 item 不会残留选中态
   }
 
   #if FEATURE_TOUCH_CONTROLS
@@ -3989,10 +3992,8 @@ class FreeplayState extends MusicBeatSubState
 
         // 只改这两行的选中态：`changeSelection()` 那一整套（分数 / 面板 / 预览音频）
         // 在这里太重，而且每格都跑一遍等于把歌单重绘十几遍。
-        final prevRow:Null<SongMenuItem> = grpCapsules.members[prevRowIndex];
-        if (prevRow != null) prevRow.selected = false;
         final nowRow:Null<SongMenuItem> = grpCapsules.members[idx];
-        if (nowRow != null) nowRow.selected = true;
+        if (nowRow != null) applySingleSelection(nowRow);
         prevRowIndex = idx;
 
         FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.35);
@@ -5217,15 +5218,9 @@ class FreeplayState extends MusicBeatSubState
     final nearest:Int = Std.int(Math.round(curSelectedFloat.clamp(0, lastIndex)));
     if (nearest == lastVisualSelection) return;
 
-    // 只取消上一行并点亮新行。滚动一帧只可能跨过一行，不需要逐帧遍历全部曲目。
-    if (lastVisualSelection >= 0 && lastVisualSelection < grpCapsules.members.length)
-    {
-      final previous:Null<SongMenuItem> = grpCapsules.members[lastVisualSelection];
-      if (previous != null) previous.selected = false;
-    }
-
+    // 高亮切换到新行时顺便清掉其它残留的选中态，保证只有一个 item 被选中。
     final next:Null<SongMenuItem> = grpCapsules.members[nearest];
-    if (next != null) next.selected = true;
+    if (next != null) applySingleSelection(next);
     lastVisualSelection = nearest;
   }
 
@@ -5398,7 +5393,12 @@ class FreeplayState extends MusicBeatSubState
     bottomBar = new FreeplayBottomBar({
       onBack: () -> goBack(),
       onOptions: () -> switchToState(() -> new funkin.ui.options.OptionsState()),
-      onMods: () -> switchToState(() -> new funkin.ui.mods.ModsMenu()),
+      onMods: () ->
+      {
+        if (funkin.system.PsychSourceRuntime.openModsMenu(() -> new funkin.ui.freeplay.FreeplayState())) return;
+        if (funkin.system.CneRuntime.openModsMenu(() -> new funkin.ui.freeplay.FreeplayState())) return;
+        switchToState(() -> new funkin.ui.mods.ModsMenu());
+      },
       onCharacter: () -> tryOpenCharSelect(),
       // 歌曲 Lua 编辑器：只列这首歌会加载的脚本（本曲 data 目录 / 共享 / 模组全局）。
       // 没有 `sys`（文件读写）的平台不提供这个入口，按钮自动变灰。
@@ -5820,6 +5820,27 @@ class FreeplayState extends MusicBeatSubState
     updateSongsScroll();
   }
 
+  /**
+   * Freeplay 的歌曲 item 同一时间只允许有一个处于选中态。
+   * 其它成员（包括实例池复用的对象）统一清掉 selected / forceHighlight。
+   */
+  function applySingleSelection(target:Null<SongMenuItem>):Void
+  {
+    if (grpCapsules == null) return;
+    for (i in 0...grpCapsules.members.length)
+    {
+      final capsule:Null<SongMenuItem> = grpCapsules.members[i];
+      if (capsule == null || capsule == target) continue;
+      if (capsule.selected) capsule.selected = false;
+      if (capsule.forceHighlight) capsule.forceHighlight = false;
+    }
+    if (target != null)
+    {
+      target.forceHighlight = false;
+      if (!target.selected) target.selected = true;
+    }
+  }
+
   function changeSelection(change:Int = 0):Void
   {
     // 任何直接改 `curSelected` 的调用都是「提交」，待提交的滚动落点随之作废。
@@ -5874,12 +5895,9 @@ class FreeplayState extends MusicBeatSubState
     // 只有「刚被选中」和「刚失去选中」的两行内容真的变了。以前这里对**所有**胶囊调
     // `refreshDisplay()`（里面要重排文字、量宽度、重算封面），滚一次列表等于把整张歌单
     // 重绘一遍 —— 这就是滚动顿挫的主因。
-    final prevCapsule:Null<SongMenuItem> = (prevSelected >= 0 && prevSelected < grpCapsules.length) ? grpCapsules.members[prevSelected] : null;
-    if (prevCapsule != null && prevCapsule != currentCapsule) prevCapsule.forceHighlight = false;
-
-    // 旧强制高亮只可能留在当前/上一行；实例池在 initData() 中也会清理复用状态。
-    currentCapsule.forceHighlight = false;
+    // 选中态集中收口：清掉其它所有 item 的 selected / forceHighlight，保证全局只有一个选中项。
     currentCapsule.curSelected = curSelected;
+    applySingleSelection(currentCapsule);
 
     // 位置统一走 `layoutCapsulesForScroll()`：这段原本自己又算了一遍，而且 `index < curSelected`
     // 用「槽位（1 起）」和「成员下标（0 起）」比，边界差一行 —— 按下方向键的那一帧，选中行
@@ -5892,7 +5910,6 @@ class FreeplayState extends MusicBeatSubState
     {
       FlxG.sound.music?.pause();
       FlxTimer.wait(FADE_IN_DELAY, playCurSongPreview.bind(currentCapsule));
-      currentCapsule.selected = true;
 
       // switchBackingImage(currentCapsule.freeplayData);
     }

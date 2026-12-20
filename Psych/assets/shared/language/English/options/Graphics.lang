@@ -1,0 +1,23 @@
+Graphics => Graphics
+
+stableUpdatePacing => Stable TPS
+
+gameQuality => Game Quality
+minImageCompressionSize => Compression Threshold
+imageCompressionRatio => Image Compression Ratio
+
+FPScounter => FPS Counter
+
+showFPS => Show FPS
+showExtra => Show Extra Data
+rainbowFPS => Rainbow FPS
+memoryType => Memory Type
+fpsScale => FPS Scale
+fpsDisplayMode => FPS Display Mode
+fpsRefreshInterval => Refresh Interval
+
+
+Watermark => Watermark
+
+showWatermark => Show Watermark
+watermarkScale => Watermark Scale

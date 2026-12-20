@@ -1,0 +1,9 @@
+restart => Reiniciar
+continues => Continuar
+difficulty => Dificuldade
+editor => Editor
+options => Opções
+exit => Sair
+back => Voltar
+debug => Depurar
+hideLuaDebugText => Ocultar texto de depuração

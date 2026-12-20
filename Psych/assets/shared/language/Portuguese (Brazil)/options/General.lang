@@ -1,0 +1,23 @@
+General => Geral
+
+SelectGameSubState => Alternar Engine
+framerate => Limite de atualização
+drawFramerate => Limite de renderização
+lockRender => Renderização Independente
+language => Idioma da Engine
+lowQuality => Baixa Qualidade
+resolution => Resolução
+renderThread => Thread de Renderização
+vsync => Sincronização vertical
+generationalGC => GC geracional
+androidPerformanceHints => Dicas de desempenho
+colorblindMode => Filtro para Daltonismo
+antialiasing => Suavização de Bordas
+flashing => Luzes Piscantes
+shaders => Shaders
+autoShaderConversion => Conversão Automática de Shaders
+mouseTrailEffect => Efeitos do Mouse
+cacheOnGPU => Cache na GPU
+autoPause => Pausa Automática
+replayQuality => Replay em Alta Qualidade
+gcFreeZone => Zona sem GC

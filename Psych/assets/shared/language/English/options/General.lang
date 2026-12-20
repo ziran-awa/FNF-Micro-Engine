@@ -1,0 +1,23 @@
+General => General
+
+SelectGameSubState => Switch engine
+framerate => Update Framerate Cap
+drawFramerate => Draw Framerate Cap
+lockRender => Independent Rendering
+language => Engine Language
+lowQuality => Low Quality
+resolution => Resolution
+renderThread => Render Thread
+vsync => VSync
+generationalGC => Generational GC
+androidPerformanceHints => Performance Hints
+colorblindMode => Colorblind Filter
+antialiasing => Anti-Aliasing
+flashing => Flashing Lights
+shaders => Shaders
+autoShaderConversion => Automatic Shader Conversion
+mouseTrailEffect => Mouse Effects
+cacheOnGPU => GPU Caching
+autoPause => Auto Pause
+replayQuality => High Quality Replay
+gcFreeZone => GC Free Zone

@@ -1,0 +1,16 @@
+Input => Controles
+
+ControlsSubState => Configuración de controles
+
+TouchMain => Controles táctiles del menú
+needMobileControl => Activa los controles táctiles.
+controlsAlpha => Opacidad de los controles.
+chartEditorPadSize => Longitud del lado en píxeles de los botones del editor de charts. Los valores más pequeños dejan más espacio para la cuadrícula. Se aplica al volver a abrir el editor.
+
+TouchGame => Controles táctiles de la partida
+MobileControlSelectSubState => Tipo de controles.
+hitboxLocation => Ubicación de la tecla adicional táctil.
+dynamicColors => Activa los colores dinámicos.
+playControlsAlpha => Opacidad de los controles durante la partida.
+extraKey => Tecla adicional para acciones especiales.
+MobileExtraControl => Configuración de las teclas adicionales.

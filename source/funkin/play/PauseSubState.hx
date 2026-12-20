@@ -45,6 +45,28 @@ typedef PauseSubStateParams =
 };
 
 /**
+ * Adapter allowing non-source play states (Psych / Codename) to display the source pause menu.
+ * Set `PauseSubState.externalHost` before opening the state, then the menu reads metadata and
+ * performs actions through this host instead of `funkin.play.PlayState.instance`.
+ */
+typedef PauseExternalHost =
+{
+  var getSongName:Void->String;
+  var getSongArtist:Void->String;
+  var getSongCharter:Void->String;
+  var getDifficulty:Void->String;
+  var getDeaths:Void->Int;
+  var getIsPractice:Void->Bool;
+  var getIsBotPlay:Void->Bool;
+  var getEngineLabel:Void->String;
+  var onResume:Void->Void;
+  var onRestart:Void->Void;
+  var onQuit:Void->Void;
+  var ?onOpened:PauseSubState->Void;
+  var ?onDestroyed:Void->Void;
+}
+
+/**
  * The menu displayed when the Play State is paused.
  */
 class PauseSubState extends MusicBeatSubState
@@ -145,6 +167,14 @@ class PauseSubState extends MusicBeatSubState
    * This prevents the pause menu from immediately closing when opened, among other things.
    */
   public var allowInput:Bool = true;
+
+  /**
+   * Pending external host consumed by the next created PauseSubState.
+   */
+  public static var externalHost:Null<PauseExternalHost> = null;
+
+  var host:Null<PauseExternalHost> = null;
+  var hostDestroyed:Bool = false;
 
   // If this is true, it means we are frame 1 of our substate.
   var justOpened:Bool = true;
@@ -263,9 +293,14 @@ class PauseSubState extends MusicBeatSubState
    */
   public override function create():Void
   {
+    host = externalHost;
+    externalHost = null;
+
     if (onPause != null) onPause();
 
     super.create();
+
+    if (host != null && host.onOpened != null) host.onOpened(this);
 
     startPauseMusic();
 
@@ -276,7 +311,7 @@ class PauseSubState extends MusicBeatSubState
     buildMetadata();
 
     #if sys
-    buildNetChat();
+    if (host == null) buildNetChat();
     #end
 
     regenerateMenu();
@@ -295,7 +330,7 @@ class PauseSubState extends MusicBeatSubState
     super.update(elapsed);
 
     #if sys
-    pumpNetplayPause();
+    if (host == null) pumpNetplayPause();
     #end
 
     handleInputs();
@@ -532,6 +567,12 @@ class PauseSubState extends MusicBeatSubState
     hapticTimer = null;
     pauseMusic?.stop();
     onPause = null;
+
+    if (host != null && !hostDestroyed)
+    {
+      hostDestroyed = true;
+      if (host.onDestroyed != null) host.onDestroyed();
+    }
   }
 
   // ===============
@@ -626,10 +667,15 @@ class PauseSubState extends MusicBeatSubState
     add(metadata);
 
     var metadataSong:FlxText = new FlxText(20,
-      #if mobile (PlayState.instance?.isPracticeMode ?? false) ? camera.height - 185 : camera.height - 155 #else 15 #end,
+      #if mobile (host != null ? host.getIsPractice() : (PlayState.instance?.isPracticeMode ?? false)) ? camera.height - 185 : camera.height - 155 #else 15 #end,
       camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x), L10n.t('pause.ui_曲名_b10c58'));
     metadataSong.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
-    if (PlayState.instance?.currentChart != null)
+    if (host != null)
+    {
+      final hostSongName:String = host.getSongName();
+      if (hostSongName != null && hostSongName.length > 0) metadataSong.text = hostSongName;
+    }
+    else if (PlayState.instance?.currentChart != null)
     {
       metadataSong.text = '${PlayState.instance.currentChart.songName}';
     }
@@ -639,7 +685,13 @@ class PauseSubState extends MusicBeatSubState
     metadataArtist = new FlxText(20, metadataSong.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x),
       L10n.t('pause.ui_艺术家Constants_c07a94', [Constants.DEFAULT_ARTIST]));
     metadataArtist.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
-    if (PlayState.instance?.currentChart != null)
+    if (host != null)
+    {
+      final hostArtist:String = host.getSongArtist();
+      if (hostArtist != null && hostArtist.length > 0)
+        metadataArtist.text = L10n.t('pause.ui_艺术家PlayState_a610b6', [hostArtist]);
+    }
+    else if (PlayState.instance?.currentChart != null)
     {
       metadataArtist.text = L10n.t('pause.ui_艺术家PlayState_a610b6', [PlayState.instance.currentChart.songArtist]);
     }
@@ -648,7 +700,13 @@ class PauseSubState extends MusicBeatSubState
 
     var metadataDifficulty:FlxText = new FlxText(20, metadataArtist.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x), L10n.t('pause.ui_难度_46b04b'));
     metadataDifficulty.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
-    if (PlayState.instance?.currentDifficulty != null)
+    if (host != null)
+    {
+      final hostDifficulty:String = host.getDifficulty();
+      if (hostDifficulty != null && hostDifficulty.length > 0)
+        metadataDifficulty.text += hostDifficulty.replace('-', ' ').toTitleCase();
+    }
+    else if (PlayState.instance?.currentDifficulty != null)
     {
       metadataDifficulty.text += PlayState.instance.currentDifficulty.replace('-', ' ').toTitleCase();
     }
@@ -656,20 +714,20 @@ class PauseSubState extends MusicBeatSubState
     metadata.add(metadataDifficulty);
 
     metadataDeaths = new FlxText(20, metadataDifficulty.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x),
-      L10n.t('pause.ui_死亡数PlayState_c07747', [PlayState.instance?.deathCounter]));
+      L10n.t('pause.ui_死亡数PlayState_c07747', [host != null ? host.getDeaths() : PlayState.instance?.deathCounter]));
     metadataDeaths.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
     metadataDeaths.scrollFactor.set(0, 0);
     metadata.add(metadataDeaths);
 
     metadataPractice = new FlxText(20, metadataDeaths.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x), L10n.t('pause.ui_练习模式中_01a530'));
     metadataPractice.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
-    metadataPractice.visible = PlayState.instance?.isPracticeMode ?? false;
+    metadataPractice.visible = host != null ? host.getIsPractice() : (PlayState.instance?.isPracticeMode ?? false);
     metadataPractice.scrollFactor.set(0, 0);
     metadata.add(metadataPractice);
 
     // 当前谱面引擎（仿 NovaFlare：Chart Engine: Pe-1.0.4 / Pe-0.7.3 / Funkin-0.8.5）。
     metadataEngine = new FlxText(20, metadataPractice.y + 32, camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x),
-      L10n.t('pause.ui_谱面引擎_7d2a90', [ChartEngine.ENGINE_NATIVE]));
+      L10n.t('pause.ui_谱面引擎_7d2a90', [host != null ? host.getEngineLabel() : ChartEngine.ENGINE_NATIVE]));
     metadataEngine.setFormat(Paths.uiFont(), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
     metadataEngine.scrollFactor.set(0, 0);
     metadata.add(metadataEngine);
@@ -714,7 +772,12 @@ class PauseSubState extends MusicBeatSubState
       ease: FlxEase.quartOut,
       onComplete: (_) ->
       {
-        if (PlayState.instance?.currentChart != null)
+        if (host != null)
+        {
+          final hostCharter:String = host.getSongCharter();
+          metadataArtist.text = (hostCharter != null && hostCharter.length > 0) ? '谱师: $hostCharter' : L10n.t('pause.ui_谱师ConstantsD_c805cb', [Constants.DEFAULT_CHARTER]);
+        }
+        else if (PlayState.instance?.currentChart != null)
         {
           metadataArtist.text = '谱师: ${PlayState.instance.currentChart.charter ?? 'Unknown'}';
         }
@@ -741,7 +804,14 @@ class PauseSubState extends MusicBeatSubState
       ease: FlxEase.quartOut,
       onComplete: (_) ->
       {
-        if (PlayState.instance?.currentChart != null)
+        if (host != null)
+        {
+          final hostArtist:String = host.getSongArtist();
+          metadataArtist.text = (hostArtist != null && hostArtist.length > 0)
+            ? L10n.t('pause.ui_艺术家PlayState_a610b6', [hostArtist])
+            : L10n.t('pause.ui_艺术家Constants_c07a94', [Constants.DEFAULT_ARTIST]);
+        }
+        else if (PlayState.instance?.currentChart != null)
         {
           metadataArtist.text = L10n.t('pause.ui_艺术家PlayState_a610b6', [PlayState.instance.currentChart.songArtist]);
         }
@@ -1044,7 +1114,19 @@ class PauseSubState extends MusicBeatSubState
     switch (this.currentMode)
     {
       case PauseMode.Standard:
-        currentMenuEntries = pauseEntries_STANDARD().clone();
+        if (host != null)
+        {
+          var entries:Array<PauseMenuEntry> = [
+            {text: L10n.t('pause.ui_继续_27ca56'), callback: resume},
+            {text: L10n.t('pause.ui_重新开始_91960a'), callback: restartPlayState},
+            {text: L10n.t('pause.ui_退出到菜单_04f2ba'), callback: quitToMenu},
+          ];
+          currentMenuEntries = entries;
+        }
+        else
+        {
+          currentMenuEntries = pauseEntries_STANDARD().clone();
+        }
       case PauseMode.Charting:
         currentMenuEntries = pauseEntries_CHARTING().clone();
       case PauseMode.Difficulty:
@@ -1153,10 +1235,10 @@ class PauseSubState extends MusicBeatSubState
    */
   function updateMetadataText():Void
   {
-    metadataPractice.visible = PlayState.instance?.isPracticeMode ?? false;
+    metadataPractice.visible = host != null ? host.getIsPractice() : (PlayState.instance?.isPracticeMode ?? false);
     if (metadataEngine != null)
     {
-      metadataEngine.text = L10n.t('pause.ui_谱面引擎_7d2a90', [ChartEngine.currentEngineVersion(PlayState.instance?.currentChart)]);
+      metadataEngine.text = L10n.t('pause.ui_谱面引擎_7d2a90', [host != null ? host.getEngineLabel() : ChartEngine.currentEngineVersion(PlayState.instance?.currentChart)]);
     }
 
     #if mobile
@@ -1172,7 +1254,7 @@ class PauseSubState extends MusicBeatSubState
     switch (this.currentMode)
     {
       case Standard | Difficulty:
-        metadataDeaths.text = L10n.t('pause.ui_死亡数PlayState_86eeea', [PlayState.instance?.deathCounter]);
+        metadataDeaths.text = L10n.t('pause.ui_死亡数PlayState_86eeea', [host != null ? host.getDeaths() : PlayState.instance?.deathCounter]);
       case Charting:
         metadataDeaths.text = L10n.t('pause.ui_铺面编辑器暂停_1220fa');
       case Conversation:
@@ -1194,6 +1276,7 @@ class PauseSubState extends MusicBeatSubState
   {
     // Resume a paused video if it exists.
     VideoCutscene.resumeVideo();
+    if (state.host != null && state.host.onResume != null) state.host.onResume();
     state.close();
   }
 
@@ -1275,6 +1358,13 @@ class PauseSubState extends MusicBeatSubState
    */
   static function restartPlayState(state:PauseSubState):Void
   {
+    if (state.host != null)
+    {
+      state.allowInput = false;
+      if (state.host.onRestart != null) state.host.onRestart();
+      return;
+    }
+
     PlayState.instance.needsReset = true;
 
     state.close();
@@ -1357,6 +1447,12 @@ class PauseSubState extends MusicBeatSubState
   static function quitToMenu(state:PauseSubState):Void
   {
     state.allowInput = false;
+
+    if (state.host != null)
+    {
+      if (state.host.onQuit != null) state.host.onQuit();
+      return;
+    }
 
     PlayState.instance.deathCounter = 0;
 

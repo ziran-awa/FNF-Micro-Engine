@@ -178,6 +178,14 @@ class OptionsState extends FlatUIState
 
   override function create():Void
   {
+    // Psych/Codename 进歌后可能清过 FlxG.bitmap，HaxeUI 缓存里的旧 ImageInfo 会指向已释放的
+    // FlxGraphic（空 bitmap），复用时会崩在 FlxStyleHelper.paintBackroundImage。进入设置页前清空图片缓存。
+    try
+    {
+      @:privateAccess if (haxe.ui.Toolkit.assets != null) haxe.ui.Toolkit.assets._imageCache = null;
+    }
+    catch (e:Dynamic) {}
+
     // HaxeUI 根组件（MusicBeatState 基类 + haxeui-flixel root Box）。
     super.create();
 
@@ -1528,6 +1536,26 @@ class OptionsState extends FlatUIState
       function(value:Dynamic):Void
       {
         Preferences.language = cast value;
+      });
+
+    // 全局引擎切换：前端界面始终使用当前修改的 source，只在重启后切换运行引擎。
+    final engineOptions:Array<{label:String, value:Dynamic}> = [
+      {label: L10n.t('options.ui_本体引擎_3d7e42'), value: funkin.system.EngineMode.MODE_SOURCE},
+      {label: L10n.t('options.ui_Codename引擎_7a1c65'), value: funkin.system.EngineMode.MODE_CODENAME},
+      {label: L10n.t('options.ui_Psych源码引擎_4b9e27'), value: funkin.system.EngineMode.MODE_PSYCH_SOURCE}
+    ];
+    final engineIndex:Int = funkin.system.EngineMode.isCodeNameRequested() ? 1 : (funkin.system.EngineMode.isPsychSourceRequested() ? 2 : 0);
+    addEnumRow(page, L10n.t('options.ui_全局引擎_9f3a21'), L10n.t('options.ui_切换全局运行引擎选择后需_8b4c10'), engineOptions, engineIndex,
+      function(value:Dynamic):Void
+      {
+        final mode:String = cast value;
+        if (mode == funkin.system.EngineMode.currentMode()) return;
+        funkin.system.EngineMode.requestMode(mode, true);
+        Save.instance.flush();
+        showConfirm(L10n.t('options.ui_引擎已切换重启提示_5e9b13'), L10n.t('options.ui_立即重启_2f6d84'), function():Void
+        {
+          restartGame();
+        });
       });
 
     #if FEATURE_NAUGHTYNESS
