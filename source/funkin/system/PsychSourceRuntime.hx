@@ -43,11 +43,33 @@ class PsychSourceRuntime
 		gameRoot = root;
 		frontendCwd = root;
 
-		final candidate:String = haxe.io.Path.join([root, 'Psych']);
-		if (FileSystem.exists(haxe.io.Path.join([candidate, 'assets'])) && FileSystem.isDirectory(haxe.io.Path.join([candidate, 'assets'])))
+		// 回放文件始终相对前端游戏根目录读写（Psych 进入后会 chdir 到 Psych/）。
+		try funkin.play.Replay.ReplaySave.baseDir = StringTools.replace(root, '\\', '/') catch (e:Dynamic) {}
+
+		var candidate:String = haxe.io.Path.join([root, 'Psych']);
+		var found:Bool = hasPsychAssets(candidate);
+		if (!found)
+		{
+			// 移动端 / 自定义布局：Psych/assets 可能和 mods 放在同一级目录。
+			final sharedRoot:Null<String> = funkin.system.MobileSourceAssets.findRoot('Psych');
+			if (sharedRoot != null)
+			{
+				candidate = sharedRoot;
+				found = true;
+			}
+		}
+		if (found)
 		{
 			psychRoot = candidate;
+			// 让 Psych 的 assets/ 读写都走绝对路径，不再依赖进程 CWD（Android 共享存储 chdir 不一定成功）。
+			backend.Paths.setAssetsRootOverride(psychRoot + '/assets');
+			#if android
+			// Android 共享存储不支持符号链接：直接让 Psych 的 Paths 指向玩家真实的 mods 目录。
+			bindPsychModsRoot();
+			#else
 			ensurePsychModsLink(root, candidate);
+			if (!FileSystem.exists(haxe.io.Path.join([psychRoot, 'mods']))) bindPsychModsRoot();
+			#end
 		}
 		else
 		{
@@ -55,6 +77,22 @@ class PsychSourceRuntime
 			psychRoot = '';
 		}
 		#end
+	}
+
+	static function hasPsychAssets(root:String):Bool
+	{
+		#if sys
+		final assets:String = haxe.io.Path.join([root, 'assets']);
+		return FileSystem.exists(assets) && FileSystem.isDirectory(assets);
+		#else
+		return false;
+		#end
+	}
+
+	static function bindPsychModsRoot():Void
+	{
+		final modsRoot:Null<String> = funkin.system.MobileSourceAssets.modsRoot();
+		if (modsRoot != null && modsRoot.length > 0) backend.Paths.setModsRootOverride(modsRoot);
 	}
 
 	static function ensurePsychModsLink(root:String, targetRoot:String):Void
@@ -87,6 +125,7 @@ class PsychSourceRuntime
 	/** 从当前 source 前端进入指定歌曲的 Psych 原版 PlayState；找不到歌曲时返回 false。 */
 	public static function enterSong(params:PlayStateParams):Bool
 	{
+		funkin.play.SourceSongSettings.restorePsych();
 		if (!initialized) initBackend();
 		else activatePsychCwd();
 		// 每次进歌前同步主引擎当前键位（可能在设置里中途改过）。
@@ -106,6 +145,90 @@ class PsychSourceRuntime
 			trace('[PsychSource] Song "${songObj != null ? songObj.id : null}" is not a Psych mod song, refusing to run.');
 			return false;
 		}
+
+		final target = resolveTarget(params);
+		if (target == null) return false;
+		final folder:String = target.folder;
+		final jsonInput:String = target.jsonInput;
+		final modFolder:Null<String> = target.modFolder;
+		final requestedDiff:String = target.requestedDiff;
+		final chosenIndex:Int = target.chosenIndex;
+
+		// 使用模组自己声明的难度列表（例如 Easy,Hard），而不是固定 Easy/Normal/Hard。
+		backend.Difficulty.list = target.difficulties;
+
+		states.PlayState.isStoryMode = false;
+		states.PlayState.storyDifficulty = chosenIndex;
+		states.PlayState.storyPlaylist = [];
+		states.PlayState.chartingMode = false;
+
+		trace('[PsychSource] Loading song=$folder diff=$requestedDiff($chosenIndex) mod=$modFolder json=$jsonInput');
+		final chart = backend.Song.loadFromJson(jsonInput, folder);
+		if (chart == null)
+		{
+			trace('[PsychSource] Chart not found: $jsonInput');
+			return false;
+		}
+
+		// 同步前端 source 的「歌曲设置」到 Psych 的 ClientPrefs（进入前应用，退出时还原）。
+		funkin.play.SourceSongSettings.loadFromParams(params, currentSongId, currentVariation);
+		funkin.play.SourceSongSettings.applyToPsych();
+
+		FlxG.switchState(new states.PlayState());
+		return true;
+	}
+
+	/**
+	 * 前端 Freeplay 选中歌曲时预读 Psych 源码后端要解析的谱面 / 事件 JSON：
+	 * 后台线程读盘 → 主线程解析（`backend.Song.loadFromJson` 解析时直接命中预读缓存）。
+	 * 只解析路径，不初始化后端 / 不切换 CWD，也不改后端当前模组状态。
+	 */
+	public static function prefetchSong(params:PlayStateParams):Void
+	{
+		#if sys
+		final songObj = params != null ? params.targetSong : null;
+		if (songObj == null) return;
+		if (!EngineMode.canRunSongInCurrentMode(songObj.id)) return;
+
+		// 保证 Psych 资源 / 模组根目录覆盖已设置（只设路径，不切 CWD）。
+		setupPsychRoot();
+		if (psychRoot.length == 0) return;
+
+		final prevMod:Null<String> = backend.Mods.currentModDirectory;
+		try
+		{
+			// `resolveTarget` 会临时切到目标歌曲的模组目录来解析路径。
+			final target = resolveTarget(params);
+			if (target != null && target.jsonInput.length > 0)
+				backend.Song.prefetch(target.jsonInput, target.folder);
+		}
+		catch (e:Dynamic) {}
+		backend.Mods.currentModDirectory = prevMod;
+		#end
+	}
+
+	/** 离开前端 Freeplay 且不进歌时，丢弃已预取的谱面文本（避免一直持有大 JSON）。 */
+	public static function clearPrefetch():Void
+	{
+		#if sys
+		try backend.Song.clearPreloadedTexts() catch (e:Dynamic) {}
+		#end
+	}
+
+	/**
+	 * 解析进入歌曲所需的谱面目录 / 文件名 / 难度序号。
+	 * 会设置 `backend.Mods.currentModDirectory`（调用方负责在需要时恢复）。
+	 */
+	static function resolveTarget(params:PlayStateParams):Null<{
+		modFolder:Null<String>,
+		folder:String,
+		jsonInput:String,
+		requestedDiff:String,
+		chosenIndex:Int,
+		difficulties:Array<String>
+	}>
+	{
+		final songObj = params != null ? params.targetSong : null;
 		var modFolder:Null<String> = null;
 		var songName:String = songObj != null ? songObj.songName : '';
 		if (songObj != null)
@@ -118,7 +241,7 @@ class PsychSourceRuntime
 		if (folder.length == 0)
 		{
 			trace('[PsychSource] Could not resolve song folder for ${params != null ? params.targetSong?.id : null}');
-			return false;
+			return null;
 		}
 
 		// 先切换模组目录，后面的谱面存在性检查与 Paths.json 才能命中该模组自己的 data 目录。
@@ -127,12 +250,11 @@ class PsychSourceRuntime
 		// 使用模组自己声明的难度列表（例如 Easy,Hard），而不是固定 Easy/Normal/Hard。
 		final entry2 = songObj != null ? funkin.modding.PsychModHandler.psychSongs.get(songObj.id) : null;
 		final difficulties = collectDifficulties(entry2);
-		backend.Difficulty.list = difficulties;
 
 		final requestedDiff:String = (params != null && params.targetDifficulty != null && params.targetDifficulty.length > 0)
 			? params.targetDifficulty
 			: funkin.util.Constants.DEFAULT_DIFFICULTY;
-		final difficultyIndex:Int = resolveDifficultyIndex(requestedDiff, entry2 != null ? entry2.difficulty : null);
+		final difficultyIndex:Int = resolveDifficultyIndex(difficulties, requestedDiff, entry2 != null ? entry2.difficulty : null);
 		var chosenIndex:Int = difficultyIndex;
 
 		// 1) 直接使用前端索引到的真实谱面文件（文件名可能与难度后缀不一致，例如 yjxzsjs.json）。
@@ -164,21 +286,14 @@ class PsychSourceRuntime
 			}
 		}
 
-		states.PlayState.isStoryMode = false;
-		states.PlayState.storyDifficulty = chosenIndex;
-		states.PlayState.storyPlaylist = [];
-		states.PlayState.chartingMode = false;
-
-		trace('[PsychSource] Loading song=$folder diff=$requestedDiff($chosenIndex) mod=$modFolder json=$jsonInput');
-		final chart = backend.Song.loadFromJson(jsonInput, folder);
-		if (chart == null)
-		{
-			trace('[PsychSource] Chart not found: $jsonInput');
-			return false;
-		}
-
-		FlxG.switchState(new states.PlayState());
-		return true;
+		return {
+			modFolder: modFolder,
+			folder: folder,
+			jsonInput: jsonInput,
+			requestedDiff: requestedDiff,
+			chosenIndex: chosenIndex,
+			difficulties: difficulties
+		};
 	}
 
 	static function chartInputFromEntry(entry:Null<funkin.modding.PsychModHandler.PsychSong>, requestedDiff:Null<String>):String
@@ -266,9 +381,8 @@ class PsychSourceRuntime
 		}
 	}
 
-	static function resolveDifficultyIndex(diffName:Null<String>, primaryDifficulty:Null<String>):Int
+	static function resolveDifficultyIndex(list:Array<String>, diffName:Null<String>, primaryDifficulty:Null<String>):Int
 	{
-		final list:Array<String> = backend.Difficulty.list;
 		if (list == null || list.length == 0) return 0;
 		if (diffName != null && diffName.length > 0)
 		{
@@ -364,6 +478,8 @@ class PsychSourceRuntime
 	/** 从 Psych PlayState 退出时恢复当前 source 前端的运行设置。 */
 	public static function restoreFrontend():Void
 	{
+		funkin.play.SourceSongSettings.restorePsych();
+		funkin.play.SourceSongSettings.clear();
 		if (!initialized) return;
 		try
 		{
@@ -384,17 +500,75 @@ class PsychSourceRuntime
 		}
 	}
 
-	/** Psych 歌曲结束/退出时回到当前 source 前端的 Freeplay。 */
+	/** Psych 歌曲结束 / 角色死亡后退出时，按来源回到 source 前端的 Story 或 Freeplay。 */
 	public static function exitToFrontend():Void
 	{
 		restoreFrontend();
+		final storyMode:Bool = funkin.play.PlayStatePlaylist.isStoryMode;
 		funkin.ui.transition.LoadingState.transition(function()
 		{
-			FlxG.switchState(new funkin.ui.freeplay.FreeplayState());
+			if (storyMode)
+			{
+				funkin.play.PlayStatePlaylist.reset();
+				FlxG.switchState(new funkin.ui.story.StoryMenuState());
+			}
+			else
+			{
+				FlxG.switchState(new funkin.ui.freeplay.FreeplayState());
+			}
 		});
 	}
 
 	static var modsReturnState:Null<Void->flixel.FlxState> = null;
+	static var sourceMenuReturnState:Null<Void->flixel.FlxState> = null;
+
+	/** 不要求当前全局模式已经是 Psych Source；只要 Psych/assets 存在就能直接进入源码界面。 */
+	public static function canOpenSourceMenu():Bool
+	{
+		setupPsychRoot();
+		return psychRoot.length > 0;
+	}
+
+	/** 从 source 前端预加载并进入 Psych 源码主菜单（实时交叉淡入过渡）。 */
+	public static function openSourceMenu(returnState:Void->flixel.FlxState):Bool
+	{
+		if (!canOpenSourceMenu()) return false;
+		sourceMenuReturnState = returnState;
+		// 进入 Psych 原生菜单后，之前前端进歌留下的曲目/难度信息不再对应当前歌曲：
+		// 在原生菜单里选歌时由 ScoreSync 按原生曲名反查前端 id，避免把成绩记到上一首歌上。
+		currentSongId = null;
+		currentDifficulty = null;
+		currentVariation = null;
+		funkin.play.SourceSongSettings.restorePsych();
+		funkin.play.SourceSongSettings.clear();
+		final ok:Bool = funkin.system.SourceMenuOverlay.switchTo(function()
+		{
+			if (!initialized) initBackend();
+			else activatePsychCwd();
+			MainKeybindSync.applyToPsych();
+		}, function()
+		{
+			return new states.MainMenuState();
+		});
+		if (!ok) sourceMenuReturnState = null;
+		return ok;
+	}
+
+	/** 从 Psych 源码主菜单返回 source 前端；不在源码界面里时返回 false。 */
+	public static function exitSourceMenu():Bool
+	{
+		if (sourceMenuReturnState == null) return false;
+		final factory:Void->flixel.FlxState = sourceMenuReturnState;
+		sourceMenuReturnState = null;
+		funkin.system.SourceMenuOverlay.switchTo(function()
+		{
+			restoreFrontend();
+		}, function()
+		{
+			return factory != null ? factory() : new funkin.ui.mainmenu.MainMenuState();
+		});
+		return true;
+	}
 
 	/** Psych 源码模式下从 source 前端进入 Psych 自己的模组管理界面。 */
 	public static function openModsMenu(returnState:Void->flixel.FlxState):Bool

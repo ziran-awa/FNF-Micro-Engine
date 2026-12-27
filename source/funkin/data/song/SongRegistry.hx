@@ -46,6 +46,48 @@ using funkin.data.song.migrator.SongDataMigrator;
    */
   final psychSongCache:Map<String, Song> = new Map<String, Song>();
 
+  /**
+   * Psych/Codename 歌里还只是「轻量外壳」、尚未解析谱面 JSON 的 id。
+   *
+   * 仿 source-nf 的 Freeplay：启动时只按周目/`meta.json` 建外壳，选中哪首才异步读哪首的
+   * 谱面 JSON（见 `FreeplayState.schedulePsychSongLoad`）；加载完成调用
+   * {@link applyLoadedPsychSong} 替换掉外壳。开始游戏前用 {@link ensurePsychSongLoaded}
+   * 同步兜底，保证 LoadingState/NetWaitState 拿到的一定是完整歌曲。
+   */
+  final pendingPsychSongIds:Map<String, Bool> = new Map<String, Bool>();
+
+  public function isPsychSongPending(id:String):Bool
+  {
+    return id != null && pendingPsychSongIds.exists(id);
+  }
+
+  /** 异步加载完成后，用完整构建的 Song 替换外壳。 */
+  public function applyLoadedPsychSong(song:Null<Song>):Void
+  {
+    if (song == null) return;
+    pendingPsychSongIds.remove(song.id);
+    entries.set(song.id, song);
+    psychSongCache.set(song.id, song);
+  }
+
+  /** 同步兜底：仍在排队/还没加载的 Psych/Codename 歌立即构建完整版并替换注册表条目。 */
+  public function ensurePsychSongLoaded(id:String):Null<Song>
+  {
+    if (id == null) return null;
+    if (!pendingPsychSongIds.exists(id)) return entries.get(id);
+
+    var song:Null<Song> = null;
+    #if sys
+    song = PsychModHandler.buildSong(id);
+    #end
+    if (song != null)
+    {
+      applyLoadedPsychSong(song);
+      return song;
+    }
+    return entries.get(id);
+  }
+
   static function get_DEFAULT_GENERATEDBY():String
   {
     return '${Constants.TITLE} - ${Constants.VERSION}';
@@ -136,18 +178,28 @@ using funkin.data.song.migrator.SongDataMigrator;
   function loadPsychSongs():Void
   {
     #if sys
+    pendingPsychSongIds.clear();
     for (songId in PsychModHandler.psychSongs.keys())
     {
       if (entries.exists(songId)) continue;
 
       try
       {
-        var song:Null<Song> = PsychModHandler.buildSong(songId);
+        // 先建轻量外壳（不读谱面 JSON）；真正解析推迟到 Freeplay 选中这首歌时异步进行。
+        var song:Null<Song> = PsychModHandler.buildSongShell(songId);
+        var pending:Bool = song != null;
+        if (song == null)
+        {
+          // 外壳建不出来（周目信息异常等）就退回老路同步完整构建，至少不让歌从列表里消失。
+          song = PsychModHandler.buildSong(songId);
+        }
+
         if (song != null)
         {
           entries.set(song.id, song);
           psychSongCache.set(song.id, song);
-          log('Loaded Psych Engine song: ${songId}');
+          if (pending) pendingPsychSongIds.set(song.id, true);
+          log('Loaded Psych Engine song${pending ? " (shell, chart loads lazily)" : ""}: ${songId}');
         }
       }
       catch (e:Dynamic)
@@ -165,11 +217,7 @@ using funkin.data.song.migrator.SongDataMigrator;
   {
     #if sys
     final song:Null<Song> = PsychModHandler.buildSong(id);
-    if (song != null)
-    {
-      entries.set(song.id, song);
-      psychSongCache.set(song.id, song);
-    }
+    if (song != null) applyLoadedPsychSong(song);
     return song;
     #else
     return null;

@@ -233,7 +233,8 @@ class Paths
 	}
 
 	public static inline function font(key:String) {
-		return getPath('fonts/$key');
+		// 源码运行时所有 TTF 文本统一改为 MiSans（Atlas.ttf）。
+		return getPath('fonts/Atlas.ttf');
 	}
 
 	public static inline function obj(key:String) {

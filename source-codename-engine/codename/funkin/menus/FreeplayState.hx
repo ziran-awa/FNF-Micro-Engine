@@ -413,6 +413,22 @@ class FreeplayState extends MusicBeatState
 
 		var text = validDifficulties ? curDifficulties[curDifficulty].toUpperCase() + (curSong != songs[curSelected] ? ' (${curSong.variant.toUpperCase()})' : '') : '-';
 		diffText.text = curDifficulties.length > 1 ? '< $text >' : text;
+
+		prefetchCurrentSong();
+	}
+
+	/**
+	 * 选中歌曲 / 切换难度后预读 `Chart.parse` 要读的谱面、事件与 meta JSON
+	 * （后台线程读盘 → 主线程解析）；进歌时 `Chart.parse` 直接命中缓存。
+	 */
+	function prefetchCurrentSong():Void {
+		if (curSong == null || curDifficulties.length == 0 || curDifficulty < 0) return;
+		Chart.prefetch(curSong.name, curDifficulties[curDifficulty], curSong.variant);
+	}
+
+	override function destroy() {
+		Chart.clearPreloadedTexts();
+		super.destroy();
 	}
 
 	function updateScore() {

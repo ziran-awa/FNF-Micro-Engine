@@ -31,7 +31,7 @@ class Constants
    * Mirrors `ENGINE_VERSION` in `project.hxp`: Haxe code cannot read a field of the build script, so
    * the value has to be repeated here, exactly like `CN_VERSION` above.
    */
-  public static final ENGINE_VERSION:String = "0.2.0";
+  public static final ENGINE_VERSION:String = "0.2.1";
 
   public static final CN_VERSION_DISPLAY:String =
     #if FEATURE_DEBUG_FUNCTIONS

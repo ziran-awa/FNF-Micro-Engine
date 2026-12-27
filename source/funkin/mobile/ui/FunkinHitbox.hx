@@ -1095,7 +1095,8 @@ class FunkinHitbox extends FlxTypedSpriteGroup<FunkinHint>
     final shape:Shape = new Shape();
     shape.graphics.lineStyle(3, 0xFFFFFF, 1);
     shape.graphics.beginFill(0xFFFFFF, 0.10);
-    shape.graphics.drawRect(1.5, 1.5, Math.max(0, width - 3), Math.max(0, height - 3));
+    // 圆角判定区：比直角框更贴近移动端 / iOS 的圆润风格。
+    shape.graphics.drawRoundRect(1.5, 1.5, Math.max(0, width - 3), Math.max(0, height - 3), 16, 16);
     shape.graphics.endFill();
 
     final graphicData:BitmapData = new BitmapData(width, height, true, 0);
@@ -1202,6 +1203,12 @@ class FunkinHitbox extends FlxTypedSpriteGroup<FunkinHint>
     shape.graphics.lineStyle(outlineThickness, brightColor.rgb, brightColor.alpha);
     shape.graphics.drawCircle(radius, radius, radius);
     shape.graphics.endFill();
+    // 内圈高光：让圆形按键看起来更像带玻璃质感的实体键帽。
+    shape.graphics.beginFill(0xFFFFFF, 0.14);
+    shape.graphics.drawCircle(radius, radius, radius * 0.66);
+    shape.graphics.endFill();
+    shape.graphics.lineStyle(Math.max(1, outlineThickness * 0.45), 0xFFFFFF, 0.38);
+    shape.graphics.drawCircle(radius, radius, radius * 0.78);
 
     final matrix:Matrix = new Matrix();
     matrix.translate(outlineThickness, outlineThickness);

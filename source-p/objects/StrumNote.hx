@@ -139,6 +139,10 @@ class StrumNote extends FlxSprite
 		{
 			playAnim(lastAnim, true);
 		}
+		else
+		{
+			playAnim('static', true);
+		}
 	}
 
 	public function playerPosition()

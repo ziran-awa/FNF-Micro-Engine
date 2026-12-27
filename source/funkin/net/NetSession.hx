@@ -1106,7 +1106,13 @@ class NetSession
       return null;
     }
 
-    final song:Null<Song> = SongRegistry.instance.fetchEntry(pick.song, {variation: pick.variation});
+    var song:Null<Song> = SongRegistry.instance.fetchEntry(pick.song, {variation: pick.variation});
+    if (song != null && SongRegistry.instance.isPsychSongPending(song.id))
+    {
+      // Psych/Codename 歌可能还只是外壳（谱面要选中后异步加载）：开歌前同步补齐。
+      final loadedSong:Null<Song> = SongRegistry.instance.ensurePsychSongLoaded(song.id);
+      if (loadedSong != null) song = loadedSong;
+    }
     if (song == null)
     {
       lastError = '本机没有歌曲 "${pick.song}"@${pick.variation}：双方要用同一套模组';

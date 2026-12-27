@@ -630,6 +630,14 @@ class FunkinShader extends FlxShader implements IHScriptCustomBehaviour {
 }
 
 class ShaderTemplates {
+	// ★ Flixel 新版 FlxDrawQuadsItem.render() / FlxDrawTrianglesItem.render() 会无条件写
+	// `shader.hasTransform`、`shader.hasColorTransform`、`shader.premultiplyAlpha`。
+	// 这三个是 FlxGraphicsShader 的 uniform；CNE 的自定义 shader 替换了 fragment 源码后，
+	// OpenFL 只按当前源码里的 uniform 动态注册字段，模板里不声明的字段会一直是 null，
+	// 绘制到带该 shader 的精灵时就崩在 FlxDrawQuadsItem.hx（空对象引用）。
+	// 因此自定义 shader 模板必须保留这三个 uniform（这里补齐 premultiplyAlpha）。
+	// 注意：这段 GLSL 必须保持纯 ASCII —— 部分 Windows GLSL 驱动会拒绝源码里的非 ASCII
+	// 字符（连注释里的中文也不行），shader 编译失败会让挂了 shader 的精灵直接消失。
 	public static final fragHeader:String = "varying float openfl_Alphav;
 varying vec4 openfl_ColorMultiplierv;
 varying vec4 openfl_ColorOffsetv;
@@ -641,6 +649,7 @@ uniform sampler2D bitmap;
 
 uniform bool hasTransform;
 uniform bool hasColorTransform;
+uniform bool premultiplyAlpha;
 
 vec4 applyFlixelEffects(vec4 color) {
 	if(!hasTransform) {
@@ -666,6 +675,9 @@ vec4 applyFlixelEffects(vec4 color) {
 
 vec4 flixel_texture2D(sampler2D bitmap, vec2 coord) {
 	vec4 color = texture2D(bitmap, coord);
+	if(premultiplyAlpha) {
+		color.rgb *= color.a;
+	}
 	return applyFlixelEffects(color);
 }
 

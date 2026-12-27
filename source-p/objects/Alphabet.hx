@@ -2,6 +2,8 @@ package objects;
 
 import haxe.Json;
 import openfl.utils.Assets;
+import flixel.text.FlxText.FlxTextAlign;
+import flixel.text.FlxText.FlxTextBorderStyle;
 
 enum Alignment
 {
@@ -30,6 +32,33 @@ class Alphabet extends FlxSpriteGroup
 	public var distancePerItem:FlxPoint = new FlxPoint(20, 120);
 	public var startPosition:FlxPoint = new FlxPoint(0, 0); //for the calculations
 
+	// 位图字母表只有拉丁字形：文本包含中文 / 非 ASCII 时改用 MiSans FlxText 子节点，
+	// 避免中文变成问号；纯英文仍沿用原 Alphabet 位图（保留原动画 / 特效）。
+	var zhText:FlxText = null;
+	var usingZh:Bool = false;
+
+	static function hasNonAscii(str:String):Bool
+	{
+		if (str == null) return false;
+		for (i in 0...str.length)
+		{
+			if (str.charCodeAt(i) > 127) return true;
+		}
+		return false;
+	}
+
+	function updateZhText(newText:String):Void
+	{
+		if (zhText == null) return;
+		final size:Int = bold ? 42 : 32;
+		zhText.setFormat(Paths.font('Atlas.ttf'), size, FlxColor.WHITE, FlxTextAlign.LEFT,
+			bold ? FlxTextBorderStyle.OUTLINE : FlxTextBorderStyle.NONE, FlxColor.BLACK);
+		zhText.borderSize = bold ? 3 : 0;
+		zhText.text = newText;
+		zhText.color = color;
+		zhText.updateHitbox();
+	}
+
 	public function new(x:Float, y:Float, text:String = "", ?bold:Bool = true)
 	{
 		super(x, y);
@@ -37,6 +66,11 @@ class Alphabet extends FlxSpriteGroup
 		this.startPosition.x = x;
 		this.startPosition.y = y;
 		this.bold = bold;
+
+		zhText = new FlxText(0, 0, 0, '', 36);
+		zhText.visible = false;
+		add(zhText);
+
 		this.text = text;
 	}
 
@@ -62,6 +96,15 @@ class Alphabet extends FlxSpriteGroup
 
 	private function updateAlignment()
 	{
+		if (usingZh && zhText != null)
+		{
+			zhText.alignment = switch (alignment)
+			{
+				case CENTERED: FlxTextAlign.CENTER;
+				case RIGHT: FlxTextAlign.RIGHT;
+				default: FlxTextAlign.LEFT;
+			};
+		}
 		for (letter in letters)
 		{
 			var newOffset:Float = 0;
@@ -85,7 +128,14 @@ class Alphabet extends FlxSpriteGroup
 	{
 		newText = newText.replace('\\n', '\n');
 		clearLetters();
-		createLetters(newText);
+		// Alphabet 全部改用 MiSans FlxText 渲染；位图字母表不再生成 AlphaCharacter。
+		usingZh = true;
+		if (zhText != null)
+		{
+			zhText.visible = true;
+			zhText.alpha = 1;
+		}
+		updateZhText(newText);
 		updateAlignment();
 		this.text = newText;
 		return newText;
@@ -164,6 +214,7 @@ class Alphabet extends FlxSpriteGroup
 
 	override function update(elapsed:Float)
 	{
+		if (usingZh && zhText != null) zhText.color = color;
 		if (isMenuItem)
 		{
 			var lerpVal:Float = Math.exp(-elapsed * 9.6);

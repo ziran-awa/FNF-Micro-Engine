@@ -71,7 +71,7 @@ class Language
 			for (num => value in values)
 				str = str.replace('{${num+1}}', value);
 
-		return str;
+		return funkin.system.SourceChinese.translatePsych(key, str, defaultPhrase, values);
 	}
 
 	// More optimized for file loading

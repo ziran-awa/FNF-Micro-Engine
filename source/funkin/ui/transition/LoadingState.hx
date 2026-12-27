@@ -752,6 +752,21 @@ class LoadingState extends MusicBeatSubState
 
   public static function loadPlayState(params:PlayStateParams, shouldStopMusic = false, asSubState = false, ?onConstruct:PlayState->Void):Void
   {
+    // Psych/Codename 歌在 Freeplay 里可能是还没解析谱面的轻量外壳（选中后才异步加载）。
+    // 不管从哪条路进歌（Freeplay / 联机 / 剧情 / 存档直进），这里都同步兜底加载完整版，
+    // 保证后面的 cacheCharts()/getDifficulty() 拿到真实谱面。
+    #if sys
+    if (params != null && params.targetSong != null)
+    {
+      final songId:String = params.targetSong.id;
+      if (funkin.data.song.SongRegistry.instance.isPsychSongPending(songId))
+      {
+        final loadedSong:Null<funkin.play.song.Song> = funkin.data.song.SongRegistry.instance.ensurePsychSongLoaded(songId);
+        if (loadedSong != null) params.targetSong = loadedSong;
+      }
+    }
+    #end
+
     // 路线 2：全局 Codename 模式且存在配套 CNE 运行时，进入歌曲时交由其原版运行时启动；
     // 菜单/设置等前端仍保留当前修改的 source，玩家可随时返回设置切回本体引擎。
     #if sys

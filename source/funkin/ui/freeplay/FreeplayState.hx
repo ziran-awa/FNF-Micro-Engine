@@ -544,6 +544,23 @@ class FreeplayState extends MusicBeatSubState
   /** 当前面板显示的是哪首歌，用来判断解析结果回来时要不要采用。 */
   var panelStatKey:String = '';
 
+  /**
+   * Psych/Codename 歌的谱面延迟读取（仿 source-nf Freeplay 的 `initSongsData`）：
+   * 选中歌曲后 25ms 防抖 → 后台线程读谱面 JSON → 主线程解析并替换注册表外壳。
+   */
+  var psychDetailTimer:Null<FlxTimer> = null;
+
+  /** 每次切歌/离开都自增；后台结果回来时对不上就丢弃。 */
+  var psychDetailRequestId:Int = 0;
+
+  var psychDetailDestroyed:Bool = false;
+
+  /** 后台加载完成，下一帧刷新详情面板。 */
+  var psychDetailRefreshPending:Bool = false;
+
+  /** 本次离开 Freeplay 是进歌（true）还是返回其它界面（离开时丢弃源码运行时预取的谱面文本）。 */
+  var runtimeLeaveForSong:Bool = false;
+
   /** 详情面板尺寸。 */
   static inline final NOVA_PANEL_X:Float = 0;
 
@@ -2494,6 +2511,13 @@ class FreeplayState extends MusicBeatSubState
       super.update(childElapsed);
     }
 
+    // Psych/Codename 歌的谱面异步加载完成：下一帧刷新详情面板（BPM/曲师/音符数换成真实值）。
+    if (psychDetailRefreshPending && !psychDetailDestroyed)
+    {
+      psychDetailRefreshPending = false;
+      refreshDetailPanel(0);
+    }
+
     // ★ 列表体检必须挂在这里，**不能**挂在 `handleInputs()` / `layoutCapsulesForScroll()` 里。
     // 进场期 `EnteringFreeplay` 不算 `canInteract()`，`handleInputs()` 第一行就 return；
     // 之前体检挂在 `layoutCapsulesForScroll()`（由 `updateSelectionScroll()` 调用，而它也在
@@ -3392,6 +3416,17 @@ class FreeplayState extends MusicBeatSubState
 
   public override function destroy():Void
   {
+    // 作废还在后台线程里读谱面的 Psych/Codename 请求，别让旧结果摸到已销毁的状态。
+    psychDetailDestroyed = true;
+    cancelPsychDetailLoad();
+
+    // 不是进歌而是离开 Freeplay：丢掉运行时已预取的谱面文本，避免一直持有大 JSON。
+    if (!runtimeLeaveForSong)
+    {
+      if (funkin.system.CneRuntime.canRun()) funkin.system.CneRuntime.clearPrefetch();
+      else if (funkin.system.PsychSourceRuntime.canRun()) funkin.system.PsychSourceRuntime.clearPrefetch();
+    }
+
     // 联机回调指向本 State 的闭包：离开时必须撤掉，否则「进歌后又收到 song」
     // 会从一个已销毁的 State 里 switchState（hxcpp 下就是静默崩溃）。
     #if sys
@@ -4314,6 +4349,9 @@ class FreeplayState extends MusicBeatSubState
           songBotplay = false;
           songMirrored = false;
         }
+
+        // 这一跳是进歌：保留运行时（Psych/Codename 源码）已预取的谱面文本给 enterSong 消费。
+        runtimeLeaveForSong = true;
 
         LoadingState.loadPlayState({
           targetSong: targetSong,
@@ -5392,7 +5430,11 @@ class FreeplayState extends MusicBeatSubState
   {
     bottomBar = new FreeplayBottomBar({
       onBack: () -> goBack(),
-      onOptions: () -> switchToState(() -> new funkin.ui.options.OptionsState()),
+      onOptions: () ->
+      {
+        funkin.ui.options.OptionsState.prepareMobileEntry();
+        switchToState(() -> new funkin.ui.options.OptionsState());
+      },
       onMods: () ->
       {
         if (funkin.system.PsychSourceRuntime.openModsMenu(() -> new funkin.ui.freeplay.FreeplayState())) return;
@@ -5947,12 +5989,22 @@ class FreeplayState extends MusicBeatSubState
     {
       panelStatKey = '';
       cancelPendingChartStats();
+      cancelPsychDetailLoad();
       detailPanel.showRandom(currentDifficulty);
       detailPanel.showSpeedMultiplier(1.0);
       applyBackdropAccent(null);
       detailPanel.playSwitch(switchDir);
       return;
     }
+
+    // Psych/Codename 歌只有外壳时，选中即异步读取它的谱面 JSON；切到别的歌则作废之前的请求。
+    final detailSongId:String = songIdOf(data);
+    final psychPending:Bool = SongRegistry.instance.isPsychSongPending(detailSongId);
+    if (psychPending) schedulePsychSongLoad(detailSongId);
+    else cancelPsychDetailLoad();
+
+    // 源码运行时（Psych / Codename）：选中即预取引擎侧要读的谱面 JSON（后台读盘 → 主线程解析）。
+    prefetchRuntimeSong(data);
 
     final info:Null<FreeplayChartInfo> = buildChartInfo(data);
 
@@ -5977,6 +6029,14 @@ class FreeplayState extends MusicBeatSubState
     final cacheKey:String = '${songIdOf(data)}:$currentVariation';
     panelStatKey = cacheKey;
 
+    if (psychPending)
+    {
+      // 外壳还没有真实谱面：先显示占位，等异步加载完成后 `update()` 会再刷一次面板。
+      cancelPendingChartStats();
+      detailPanel.showChartStats(0, 0, 0, info.speed, 4, info.bpm);
+      return;
+    }
+
     if (chartStatsCache.exists(cacheKey))
     {
       cancelPendingChartStats();
@@ -5987,6 +6047,87 @@ class FreeplayState extends MusicBeatSubState
     {
       scheduleChartStats(cacheKey, data, info);
     }
+  }
+
+  /** 作废正在排队的 Psych/Codename 谱面异步加载（切歌 / 离开 Freeplay / 销毁时）。 */
+  function cancelPsychDetailLoad():Void
+  {
+    psychDetailRequestId++;
+    if (psychDetailTimer != null)
+    {
+      psychDetailTimer.cancel();
+      psychDetailTimer = null;
+    }
+    psychDetailRefreshPending = false;
+  }
+
+  /**
+   * 当前全局引擎模式是 Psych / Codename 源码运行时：选中歌曲时预取引擎侧
+   * （`source-p/backend/Song` 或 `Chart.parse`）要读的谱面 JSON。
+   * 后台线程读盘 → 主线程解析（与 source-nf 的异步加载一致），进歌时直接命中缓存。
+   */
+  function prefetchRuntimeSong(data:FreeplaySongData):Void
+  {
+    #if sys
+    final song:Song = data.data;
+    if (song == null) return;
+    final params:funkin.play.PlayState.PlayStateParams = {
+      targetSong: song,
+      targetDifficulty: currentDifficulty,
+      targetVariation: currentVariation
+    };
+    if (funkin.system.CneRuntime.canRun())
+      funkin.system.CneRuntime.prefetchSong(params);
+    else if (funkin.system.PsychSourceRuntime.canRun())
+      funkin.system.PsychSourceRuntime.prefetchSong(params);
+    #end
+  }
+
+  /**
+   * 选中 Psych/Codename 歌后延迟读取它的谱面 JSON（仿 source-nf `FreeplayState.initSongsData`）。
+   *
+   * 1. 先等 25ms 防抖，快速连切歌时只对最后停下来的那首发请求；
+   * 2. 后台线程只做文件 I/O（`File.getContent`）把原始文本读进内存；
+   * 3. 切回主线程解析并构建 `Song`（`buildSongWithPreloaded`），替换注册表里的外壳；
+   * 4. `psychDetailRequestId` 用来丢弃过期结果（期间又切了歌、或已经离开 Freeplay）。
+   */
+  function schedulePsychSongLoad(songId:String):Void
+  {
+    #if sys
+    cancelPsychDetailLoad();
+    final requestId:Int = psychDetailRequestId;
+
+    psychDetailTimer = new FlxTimer().start(0.025, function(_)
+    {
+      psychDetailTimer = null;
+      if (!isPsychDetailRequestCurrent(requestId, songId)) return;
+
+      final paths:Array<String> = PsychModHandler.collectSongFilePaths(songId);
+      sys.thread.Thread.create(function()
+      {
+        final rawFiles:Map<String, String> = PsychModHandler.readSongFileTexts(paths);
+
+        haxe.MainLoop.runInMainThread(function()
+        {
+          if (!isPsychDetailRequestCurrent(requestId, songId)) return;
+          if (!SongRegistry.instance.isPsychSongPending(songId)) return;
+
+          final built:Null<Song> = PsychModHandler.buildSongWithPreloaded(songId, rawFiles);
+          if (built == null) return;
+
+          SongRegistry.instance.applyLoadedPsychSong(built);
+          if (!psychDetailDestroyed) psychDetailRefreshPending = true;
+        });
+      });
+    });
+    #end
+  }
+
+  function isPsychDetailRequestCurrent(requestId:Int, songId:String):Bool
+  {
+    if (psychDetailDestroyed || requestId != psychDetailRequestId) return false;
+    final data:Null<FreeplaySongData> = currentCapsule?.freeplayData;
+    return data != null && data.songId == songId;
   }
 
   /**

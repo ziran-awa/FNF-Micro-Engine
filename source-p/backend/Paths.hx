@@ -29,6 +29,25 @@ class Paths
 	inline public static var SOUND_EXT = #if web "mp3" #else "ogg" #end;
 	inline public static var VIDEO_EXT = "mp4";
 
+	/**
+	 * 自定义 Psych `assets/` 根目录（带尾斜杠）。
+	 *
+	 * 移动端 / 任意布局下 `Psych` 目录不一定是进程 CWD（Android 上 chdir 到共享存储也可能失败），
+	 * 设置后所有 `assets/...` 路径都会拼成绝对路径，Psych 不再依赖当前工作目录。
+	 */
+	public static var assetsRootOverride:String = '';
+
+	public static function setAssetsRootOverride(path:Null<String>):Void
+	{
+		if (path == null) path = '';
+		path = StringTools.replace(path, '\\', '/');
+		if (path.length > 0 && !path.endsWith('/')) path += '/';
+		assetsRootOverride = path;
+	}
+
+	inline static public function assetsRoot(relative:String = ''):String
+		return (assetsRootOverride.length > 0 ? assetsRootOverride : 'assets/') + relative;
+
 	public static function excludeAsset(key:String) {
 		if (!dumpExclusions.contains(key))
 			dumpExclusions.push(key);
@@ -56,14 +75,23 @@ class Paths
 	// define the locally tracked assets
 	public static var localTrackedAssets:Array<String> = [];
 
+	/** Psych 图形在 FlxG.bitmap 中使用的缓存键前缀，避免与 source / Codename 的同名图形混用。 */
+	public static inline var GRAPHIC_KEY_PREFIX:String = 'psych:';
+
 	@:access(flixel.system.frontEnds.BitmapFrontEnd._cache)
 	public static function clearStoredMemory()
 	{
 		// clear anything not in the tracked assets list
 		for (key in FlxG.bitmap._cache.keys())
 		{
-			if (!currentTrackedAssets.exists(key))
-				destroyGraphic(FlxG.bitmap.get(key));
+			final graphic:FlxGraphic = FlxG.bitmap.get(key);
+			if (graphic == null) continue;
+			// FlxG.bitmap 里的键带 `psych:` 前缀，而 currentTrackedAssets 以原始 key 记录；
+			// 还原前缀后再比对，否则预加载的 noteSkins 等已跟踪图形会被误销毁，
+			// 后续 atlas 帧校验失败（动画为空），进歌后读不到音符数据甚至空引用崩溃。
+			final assetKey:String = key.startsWith(GRAPHIC_KEY_PREFIX) ? key.substr(GRAPHIC_KEY_PREFIX.length) : key;
+			if (currentTrackedAssets.get(assetKey) != graphic)
+				destroyGraphic(graphic);
 		}
 
 		// clear all sounds that are cached
@@ -178,10 +206,10 @@ class Paths
 	}
 
 	inline static public function getFolderPath(file:String, folder = "shared")
-		return 'assets/$folder/$file';
+		return assetsRoot('$folder/$file');
 
 	inline public static function getSharedPath(file:String = '')
-		return 'assets/shared/$file';
+		return assetsRoot('shared/$file');
 
 	inline static public function txt(key:String, ?folder:String)
 		return getPath('data/$key.txt', TEXT, folder, true);
@@ -207,7 +235,7 @@ class Paths
 		var file:String = modsVideo(key);
 		if(FileSystem.exists(file)) return file;
 		#end
-		return 'assets/videos/$key.$VIDEO_EXT';
+		return assetsRoot('videos/$key.$VIDEO_EXT');
 	}
 
 	inline static public function sound(key:String, ?modsAllowed:Bool = true):Sound
@@ -237,8 +265,14 @@ class Paths
 		var bitmap:BitmapData = null;
 		if (currentTrackedAssets.exists(key))
 		{
-			localTrackedAssets.push(key);
-			return currentTrackedAssets.get(key);
+			final cached:FlxGraphic = currentTrackedAssets.get(key);
+			if (cached != null && !cached.isDestroyed)
+			{
+				localTrackedAssets.push(key);
+				return cached;
+			}
+			// 已被销毁的旧图不能再复用，移除追踪记录后重新从磁盘读取。
+			currentTrackedAssets.remove(key);
 		}
 		return cacheBitmap(key, parentFolder, bitmap, allowGPU);
 	}
@@ -280,7 +314,8 @@ class Paths
 		}
 
 		// 给 Psych 图形加独立命名空间，防止与 source/CNE 的同名缓存键混用导致图集错位。
-		var graph:FlxGraphic = FlxGraphic.fromBitmapData(bitmap, false, 'psych:' + key);
+		var graph:FlxGraphic = FlxGraphic.fromBitmapData(bitmap, false, GRAPHIC_KEY_PREFIX + key);
+		if (graph == null) return null;
 		graph.persist = true;
 		graph.destroyOnNoUse = false;
 
@@ -301,12 +336,8 @@ class Paths
 
 	inline static public function font(key:String)
 	{
-		var folderKey:String = Language.getFileTranslation('fonts/$key');
-		#if MODS_ALLOWED
-		var file:String = modFolders(folderKey);
-		if(FileSystem.exists(file)) return file;
-		#end
-		return 'assets/$folderKey';
+		// 源码运行时所有 TTF 文本统一改为 MiSans（Atlas.ttf）。
+		return assetsRoot('fonts/Atlas.ttf');
 	}
 
 	public static function fileExists(key:String, type:AssetType, ?ignoreMods:Bool = false, ?parentFolder:String = null)
@@ -324,6 +355,10 @@ class Paths
 			if (FileSystem.exists(mods(Mods.currentModDirectory + '/' + modKey)) || FileSystem.exists(mods(modKey)))
 				return true;
 		}
+		#end
+		#if sys
+		final sharedPath:String = getPath(key, type, parentFolder, false);
+		if (FileSystem.exists(sharedPath)) return true;
 		#end
 		return (OpenFlAssets.exists(getPath(key, type, parentFolder, false)));
 	}
@@ -462,8 +497,25 @@ inline static public function getSparrowAtlas(key:String, ?parentFolder:String =
 	}
 
 	#if MODS_ALLOWED
+	/**
+	 * 自定义 mods 根目录（带尾斜杠）。
+	 *
+	 * 桌面端 `Psych/mods` 是指向主 mods 的目录联接，相对路径 `mods/...` 可以直接用；
+	 * Android 的共享存储不支持符号链接，所以在移动端把这里设成实际的 mods 绝对路径，
+	 * 让 Psych 运行时照样能读到和前端同一份模组。
+	 */
+	public static var modsRootOverride:String = '';
+
+	public static function setModsRootOverride(path:Null<String>):Void
+	{
+		if (path == null) path = '';
+		path = StringTools.replace(path, '\\', '/');
+		if (path.length > 0 && !path.endsWith('/')) path += '/';
+		modsRootOverride = path;
+	}
+
 	inline static public function mods(key:String = '')
-		return 'mods/' + key;
+		return (modsRootOverride.length > 0 ? modsRootOverride : 'mods/') + key;
 
 	inline static public function modsJson(key:String)
 		return modFolders('data/' + key + '.json');
@@ -501,7 +553,7 @@ inline static public function getSparrowAtlas(key:String, ?parentFolder:String =
 			if(FileSystem.exists(fileToCheck))
 				return fileToCheck;
 		}
-		return 'mods/' + key;
+		return (modsRootOverride.length > 0 ? modsRootOverride : 'mods/') + key;
 	}
 	#end
 

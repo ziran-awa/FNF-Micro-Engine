@@ -441,6 +441,7 @@ class InitState extends FlxState
     #if sys
     if (Sys.args().indexOf('--options-test') != -1)
     {
+      funkin.ui.options.OptionsState.prepareMobileEntry();
       FlxG.switchState(() -> new funkin.ui.options.OptionsState());
       return;
     }

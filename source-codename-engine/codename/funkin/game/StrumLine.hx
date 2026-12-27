@@ -11,6 +11,7 @@ import codename.funkin.backend.chart.ChartData;
 import codename.funkin.backend.scripting.events.note.*;
 import codename.funkin.backend.system.Conductor;
 import codename.funkin.backend.system.Controls;
+import funkin.play.SourceReplay;
 
 /**
  * Group of strums, that contains the strums and notes.
@@ -353,6 +354,40 @@ class StrumLine extends FlxTypedGroup<Strum> {
 			__pressed[i] = members[i].__getPressed(this);
 			__justPressed[i] = members[i].__getJustPressed(this);
 			__justReleased[i] = members[i].__getJustReleased(this);
+		}
+
+		// 回放：玩家轨道线上录制物理输入 / 注入回放帧（对手与 CPU 轨道不受影响）。
+		if (!cpu && !opponentSide) {
+			final ps = PlayState.instance;
+			if (ps != null && SourceReplay.recording) {
+				// 合作模式可能有多条玩家轨道线，只由第一条负责录制，避免重复记录。
+				var firstPlayer:Bool = true;
+				if (ps.strumLines != null) {
+					for (line in ps.strumLines.members) {
+						if (line == null) continue;
+						if (!line.cpu && !line.opponentSide) {
+							firstPlayer = (line == this);
+							break;
+						}
+					}
+				}
+				if (firstPlayer) {
+					final recPos:Float = Conductor.songPosition;
+					for (i in 0...membersLength) {
+						if (i > 3) break;
+						if (__justPressed[i]) SourceReplay.record(i, true, recPos);
+						if (__justReleased[i]) SourceReplay.record(i, false, recPos);
+					}
+				}
+			}
+			if (SourceReplay.active) {
+				for (i in 0...membersLength) {
+					if (i > 3) break;
+					if (SourceReplay.isPressed(i)) __pressed[i] = true;
+					if (SourceReplay.isJustPressed(i)) __justPressed[i] = true;
+					if (SourceReplay.isJustReleased(i)) __justReleased[i] = true;
+				}
+			}
 		}
 
 		var event = EventManager.get(InputSystemEvent).recycle(__pressed, __justPressed, __justReleased, this, id);

@@ -18,6 +18,7 @@ import lime.utils.Assets;
 import openfl.utils.Assets as OpenFlAssets;
 import openfl.events.KeyboardEvent;
 import haxe.Json;
+import funkin.play.SourceReplay;
 
 import cutscenes.DialogueBoxPsych;
 
@@ -507,6 +508,9 @@ class PlayState extends MusicBeatState
 
 		generateSong();
 
+		// 回放：检测是否处于前端发起的回放模式，否则本局录制输入。
+		SourceReplay.begin();
+
 		noteGroup.add(grpNoteSplashes);
 
 		camFollow = new FlxObject();
@@ -618,6 +622,12 @@ class PlayState extends MusicBeatState
 
 		startCallback();
 		RecalculateRating(false, false);
+
+		// 移动端虚拟控件（Novaflare 风格：四条判定区 + 暂停键）
+		#if mobile
+		touchControls = new backend.PsychTouchControls();
+		add(touchControls);
+		#end
 
 		FlxG.stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyPress);
 		FlxG.stage.addEventListener(KeyboardEvent.KEY_UP, onKeyRelease);
@@ -1699,6 +1709,9 @@ class PlayState extends MusicBeatState
 
 	public var paused:Bool = false;
 	public var canReset:Bool = true;
+	#if mobile
+	var touchControls:backend.PsychTouchControls = null;
+	#end
 	var startedCountdown:Bool = false;
 	var canPause:Bool = true;
 	var freezeCamera:Bool = false;
@@ -1731,7 +1744,7 @@ class PlayState extends MusicBeatState
 			botplayTxt.alpha = 1 - Math.sin((Math.PI * botplaySine) / 180);
 		}
 
-		if (controls.PAUSE && startedCountdown && canPause)
+		if ((controls.PAUSE || #if mobile (touchControls != null && touchControls.pauseJustPressed) #else false #end) && startedCountdown && canPause)
 		{
 			var ret:Dynamic = callOnScripts('onPause', null, true);
 			if(ret != LuaUtils.Function_Stop) {
@@ -1824,6 +1837,27 @@ class PlayState extends MusicBeatState
 				unspawnNotes.splice(index, 1);
 			}
 		}
+
+		if (SourceReplay.active && !paused && startedCountdown && generatedMusic)
+		{
+			SourceReplay.update(Conductor.songPosition);
+			for (lane in 0...4)
+			{
+				if (SourceReplay.isJustPressed(lane)) keyPressed(lane);
+				if (SourceReplay.isJustReleased(lane)) keyReleased(lane);
+			}
+		}
+
+		#if mobile
+		if (touchControls != null && startedCountdown && !paused)
+		{
+			for (lane in 0...4)
+			{
+				if (touchControls.isJustPressed(lane)) keyPressed(lane);
+				if (touchControls.isJustReleased(lane)) keyReleased(lane);
+			}
+		}
+		#end
 
 		if (generatedMusic)
 		{
@@ -2474,6 +2508,48 @@ class PlayState extends MusicBeatState
 			funkin.system.ScoreSync.syncPsych(this);
 			Highscore.saveScore(Song.loadedSongName, songScore, storyDifficulty, percent);
 			#end
+
+			// 回放：把本局输入与成绩写入 replays/（回放模式或无效局只清理状态）。
+			if (!chartingMode)
+			{
+				final canSaveReplay:Bool = !practiceMode && !cpuControlled && !ClientPrefs.getGameplaySetting('botplay');
+				if (canSaveReplay)
+				{
+					var rSick:Int = 0, rGood:Int = 0, rBad:Int = 0, rShit:Int = 0;
+					if (ratingsData != null)
+					{
+						for (rating in ratingsData)
+						{
+							if (rating == null || rating.name == null) continue;
+							switch (rating.name.toLowerCase())
+							{
+								case 'sick': rSick += rating.hits;
+								case 'good': rGood += rating.hits;
+								case 'bad': rBad += rating.hits;
+								case 'shit': rShit += rating.hits;
+								default:
+							}
+						}
+					}
+					final rHits:Int = rSick + rGood + rBad + rShit;
+					final rMisses:Int = songMisses;
+					final rPct:Float = ratingPercent;
+					final rFC:String = rMisses == 0 ? 'FC' : (rMisses <= 10 ? 'SDCB' : 'SDG');
+					final rSongId:Null<String> = funkin.system.PsychSourceRuntime.currentSongId;
+					final rVariation:Null<String> = funkin.system.PsychSourceRuntime.currentVariation;
+					var rDiff:String = 'normal';
+					try rDiff = backend.Difficulty.getString(null, false) catch (e:Dynamic) {}
+					final rSongLength:Float = FlxG.sound.music != null ? FlxG.sound.music.length : 0;
+					SourceReplay.finish(rSongId != null && rSongId.length > 0 ? rSongId : Song.loadedSongName, Song.loadedSongName, rDiff,
+						rVariation != null ? rVariation : 'default', rSongLength, 1.0, playbackRate, Std.int(songScore), rPct, rFC, rHits,
+						Std.int(Math.max(maxCombo, combo)), rMisses, rSick, rGood, rBad, rShit);
+				}
+				else
+				{
+					SourceReplay.reset();
+				}
+			}
+
 			playbackRate = 1;
 
 			if (chartingMode)
@@ -2750,6 +2826,8 @@ class PlayState extends MusicBeatState
 	{
 		if(cpuControlled || paused || inCutscene || key < 0 || key >= playerStrums.length || !generatedMusic || endingSong || boyfriend.stunned) return;
 
+		if (SourceReplay.recording) SourceReplay.record(key, true, Conductor.songPosition);
+
 		var ret:Dynamic = callOnScripts('onKeyPressPre', [key]);
 		if(ret == LuaUtils.Function_Stop) return;
 
@@ -2799,7 +2877,7 @@ class PlayState extends MusicBeatState
 		Conductor.songPosition = lastTime;
 
 		var spr:StrumNote = playerStrums.members[key];
-		if(strumsBlocked[key] != true && spr != null && spr.animation.curAnim.name != 'confirm')
+		if(strumsBlocked[key] != true && spr != null && spr.animation.curAnim != null && spr.animation.curAnim.name != 'confirm')
 		{
 			spr.playAnim('pressed');
 			spr.resetAnim = 0;
@@ -2827,6 +2905,8 @@ class PlayState extends MusicBeatState
 	private function keyReleased(key:Int)
 	{
 		if(cpuControlled || !startedCountdown || paused || key < 0 || key >= playerStrums.length) return;
+
+		if (SourceReplay.recording) SourceReplay.record(key, false, Conductor.songPosition);
 
 		var ret:Dynamic = callOnScripts('onKeyReleasePre', [key]);
 		if(ret == LuaUtils.Function_Stop) return;
@@ -2862,9 +2942,15 @@ class PlayState extends MusicBeatState
 		var holdArray:Array<Bool> = [];
 		var pressArray:Array<Bool> = [];
 		var releaseArray:Array<Bool> = [];
-		for (key in keysArray)
+		for (i in 0...keysArray.length)
 		{
-			holdArray.push(controls.pressed(key));
+			final key:String = keysArray[i];
+			// 回放帧 / 移动端虚拟按键的按住状态驱动长条音符。
+			var isHolding:Bool = controls.pressed(key) || SourceReplay.isPressed(i);
+			#if mobile
+			if (touchControls != null && touchControls.isPressed(i)) isHolding = true;
+			#end
+			holdArray.push(isHolding);
 			pressArray.push(controls.justPressed(key));
 			releaseArray.push(controls.justReleased(key));
 		}
@@ -3224,6 +3310,17 @@ class PlayState extends MusicBeatState
 
 		FlxG.stage.removeEventListener(KeyboardEvent.KEY_DOWN, onKeyPress);
 		FlxG.stage.removeEventListener(KeyboardEvent.KEY_UP, onKeyRelease);
+
+		#if mobile
+		if (touchControls != null)
+		{
+			remove(touchControls, true);
+			touchControls = null;
+		}
+		#end
+
+		// 退出源码歌曲时清理回放状态与前端回放标记。
+		SourceReplay.reset();
 
 		FlxG.camera.filters = [];
 

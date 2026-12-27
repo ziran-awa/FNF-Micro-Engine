@@ -326,6 +326,24 @@ class ReplaySave
 {
   public static var loadedStateRecord:Null<StateRecord> = null;
 
+  /**
+   * 回放根目录基准（前端游戏根目录）。
+   * Psych 模式会 chdir 到 `Psych/`，相对路径 `replays/...` 必须按前端根目录解析，
+   * 否则录制 / 播放会读写到 `Psych/replays` 导致前端回放列表看不到。
+   */
+  public static var baseDir:String = '';
+
+  public static function resolvePath(path:Null<String>):Null<String>
+  {
+    if (path == null || path.length == 0) return path;
+    if (baseDir == null || baseDir.length == 0) return path;
+    final first:Int = StringTools.fastCodeAt(path, 0);
+    final isDrive:Bool = ((first >= 'A'.code && first <= 'Z'.code) || (first >= 'a'.code && first <= 'z'.code))
+      && path.length > 1 && StringTools.fastCodeAt(path, 1) == ':'.code;
+    if (isDrive || first == '/'.code || first == '\\'.code) return path;
+    return baseDir + '/' + path;
+  }
+
   @:nullSafety(Off)
   public static function loadPlayRecord():Array<FrameSave>
   {
@@ -334,8 +352,9 @@ class ReplaySave
     #if sys
     try
     {
-      if (!FileSystem.exists(Replay.preparedPath)) return [];
-      final content:String = File.getContent(Replay.preparedPath);
+      final resolvedPath:String = resolvePath(Replay.preparedPath);
+      if (!FileSystem.exists(resolvedPath)) return [];
+      final content:String = File.getContent(resolvedPath);
       final json:Dynamic = Json.parse(content);
 
       loadedStateRecord = json.stateRecord != null ? parseStateRecord(json.stateRecord) : null;
@@ -450,13 +469,14 @@ class ReplaySave
     #if sys
     try
     {
-      if (!FileSystem.exists('replays/')) FileSystem.createDirectory('replays/');
+      final replaysRoot:String = resolvePath('replays/');
+      if (!FileSystem.exists(replaysRoot)) FileSystem.createDirectory(replaysRoot);
 
       final modDir:String = (stateRecord.modDir != null && stateRecord.modDir.length > 0) ? stateRecord.modDir : 'originFunkin';
       final songDir:String = formatSongPath(stateRecord.songId.length > 0 ? stateRecord.songId : stateRecord.songName);
       final diffDir:String = (stateRecord.difficulty != null && stateRecord.difficulty.length > 0) ? stateRecord.difficulty.toUpperCase() : 'NORMAL';
 
-      var folder:String = 'replays/';
+      var folder:String = replaysRoot;
       folder = ensureFolder(folder + modDir + '/');
       folder = ensureFolder(folder + songDir + '/');
       folder = ensureFolder(folder + diffDir + '/');
@@ -527,8 +547,9 @@ class ReplaySave
     #if sys
     try
     {
-      if (!FileSystem.exists(rsdPath)) return null;
-      final json:Dynamic = Json.parse(File.getContent(rsdPath));
+      final resolved:String = resolvePath(rsdPath);
+      if (!FileSystem.exists(resolved)) return null;
+      final json:Dynamic = Json.parse(File.getContent(resolved));
       if (json.stateRecord == null) return null;
       return parseStateRecord(json.stateRecord);
     }
@@ -550,16 +571,17 @@ class ReplaySave
     #if sys
     try
     {
-      if (!FileSystem.exists('replays/') || !FileSystem.isDirectory('replays/')) return data;
+      final replaysRoot:String = resolvePath('replays/');
+      if (!FileSystem.exists(replaysRoot) || !FileSystem.isDirectory(replaysRoot)) return data;
 
       final songPath:String = formatSongPath(songName);
       final diffFolder:String = difficulty != null && difficulty.length > 0 ? difficulty.toUpperCase() : '';
       if (songPath.length == 0 || diffFolder.length == 0) return data;
 
       final modDirs:Array<String> = [];
-      for (mod in FileSystem.readDirectory('replays/'))
+      for (mod in FileSystem.readDirectory(replaysRoot))
       {
-        if (FileSystem.isDirectory('replays/$mod')) modDirs.push(mod);
+        if (FileSystem.isDirectory(replaysRoot + mod)) modDirs.push(mod);
       }
 
       final currentMod:String = (modFolder == null || modFolder.length == 0) ? 'originFunkin' : modFolder;
@@ -572,7 +594,7 @@ class ReplaySave
       final seen:Map<String, Bool> = new Map();
       for (modDir in sortedMods)
       {
-        final searchDir:String = 'replays/$modDir/$songPath/$diffFolder/';
+        final searchDir:String = replaysRoot + '$modDir/$songPath/$diffFolder/';
         if (!FileSystem.exists(searchDir) || !FileSystem.isDirectory(searchDir)) continue;
 
         for (file in FileSystem.readDirectory(searchDir))

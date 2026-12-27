@@ -115,8 +115,8 @@ class OptionsMenu extends TreeMenu {
 		checkDebugOption();
 		var first = tree.first();
 		#if CODENAME_ENGINE_COMPAT
-		first.add(new TextOption("RETURN TO NF",
-			"Exit CodeName and start NovaFlare Engine on the next launch.", "", returnToNovaFlare));
+		first.add(new TextOption("RETURN TO MICRO ENGINE",
+			"退出 CodeName，并在下次启动时进入 Micro Engine。", "", returnToNovaFlare));
 		#end
 
 		for (i in codename.funkin.backend.assets.ModsFolder.getLoadedMods(true, true)) {
@@ -138,7 +138,7 @@ class OptionsMenu extends TreeMenu {
 		codename.funkin.savedata.FunkinSave.flush();
 		if (!originfunkin.OriginFunkinConfig.requestNovaFlare())
 		{
-			Logs.error("Could not save the NovaFlare startup request.");
+			Logs.error("Could not save the Micro Engine startup request.");
 			return;
 		}
 		LimeSystem.exit(0);

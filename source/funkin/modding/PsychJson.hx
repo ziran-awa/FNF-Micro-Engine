@@ -39,6 +39,74 @@ class PsychJson
   private static final SPACE:Int = ' '.code;
   private static final TAB:Int = '\t'.code;
 
+  #if sys
+  /**
+   * 预读进内存的歌曲文件内容，键为 {@link normalizePath} 规范化后的路径。
+   *
+   * 仿 source-nf 的异步加载：后台线程先把歌曲要用到的 json 文件读成字符串，
+   * 切回主线程后再解析/构建 `Song`（见 `PsychModHandler.buildSongWithPreloaded`）。
+   * 这里只作为一个临时只读缓存存在，构建结束立即还原，不长期持有文件内容。
+   */
+  private static var _preloadedFiles:Null<Map<String, String>> = null;
+
+  /**
+   * 规范化文件路径（统一 `/` 并转小写），让后台线程读到的路径能和主线程解析时的
+   * 路径对上（Windows 大小写不敏感，Android 上模组里的路径大小写常不一致）。
+   */
+  public static function normalizePath(path:String):String
+  {
+    if (path == null) return '';
+    return path.replace('\\', '/').toLowerCase();
+  }
+
+  /**
+   * 读取一个文本文件；若当前处于 {@link withPreloadedFiles} 作用域且该路径已预读，
+   * 直接返回内存里的内容，不再碰磁盘。
+   */
+  public static function readText(path:String):Null<String>
+  {
+    if (path == null) return null;
+    if (_preloadedFiles != null)
+    {
+      final key:String = normalizePath(path);
+      if (_preloadedFiles.exists(key)) return _preloadedFiles.get(key);
+    }
+    return sys.io.File.getContent(path);
+  }
+
+  /**
+   * 在给定预读缓存的作用域内执行 `fn`，结束后恢复上一层缓存（支持嵌套）。
+   */
+  public static function withPreloadedFiles<T>(files:Null<Map<String, String>>, fn:Void->T):T
+  {
+    final previous:Null<Map<String, String>> = _preloadedFiles;
+    _preloadedFiles = files;
+
+    var result:T = null;
+    var failure:Dynamic = null;
+    try
+    {
+      result = fn();
+    }
+    catch (e:Dynamic)
+    {
+      failure = e;
+    }
+
+    _preloadedFiles = previous;
+    if (failure != null) throw failure;
+    return result;
+  }
+
+  /**
+   * 清掉当前预读缓存（异常兜底 / 测试用）。
+   */
+  public static function clearPreloadedFiles():Void
+  {
+    _preloadedFiles = null;
+  }
+  #end
+
   /**
    * Parse JSON the way Psych Engine does, tolerating trailing commas, comments and missing commas.
    *

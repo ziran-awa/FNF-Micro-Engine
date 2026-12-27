@@ -9,7 +9,10 @@ import flixel.input.gamepad.FlxGamepadInputID;
 import flixel.input.keyboard.FlxKey;
 import flixel.math.FlxMath;
 import flixel.text.FlxText;
+import flixel.tweens.FlxEase;
+import flixel.tweens.FlxTween;
 import flixel.util.FlxColor;
+import flixel.util.FlxSpriteUtil;
 import flixel.util.FlxTimer;
 import funkin.audio.FunkinSound;
 import funkin.graphics.shaders.HSVShader;
@@ -51,6 +54,7 @@ import haxe.ui.containers.VBox;
 import haxe.ui.core.BasicItemRenderer;
 import haxe.ui.core.Component;
 import haxe.ui.core.ItemRenderer;
+import haxe.ui.events.DragEvent;
 import haxe.ui.events.MouseEvent;
 import haxe.ui.events.UIEvent;
 import funkin.ui.flat.FlatNavItem;
@@ -97,6 +101,33 @@ class OptionsState extends FlatUIState
   /// 底部选项解释条（仿 source-nf：悬停选项时在底栏显示完整说明）。
   var optionDescText:Null<FlxText> = null;
   var lastOptionDescText:String = '';
+
+  // ---- 背景视差 / 滑动选中框 / 切页动画（仿 source-nf）----
+  var optionsBG:Null<FlxSprite> = null;
+  var optionsBGWidth:Float = 0;
+  var optionsBGHeight:Float = 0;
+  var optionsBGOffsetX:Float = 0;
+  var optionsBGOffsetY:Float = 0;
+
+  var navSelectionBg:Null<FlxSprite> = null;
+  var navSelectionBar:Null<FlxSprite> = null;
+  var selectedSidebarItem:Null<FlatNavItem> = null;
+  var navSelectionX:Float = 0;
+  var navSelectionY:Float = 0;
+  var navSelectionW:Int = 0;
+  var navSelectionH:Int = 0;
+  var navSelectionInited:Bool = false;
+
+  var rowSelectionFrame:Null<FlxSprite> = null;
+  var rowFrameX:Float = 0;
+  var rowFrameY:Float = 0;
+  var rowFrameW:Int = 0;
+  var rowFrameH:Int = 0;
+  var rowFrameInited:Bool = false;
+  var selectableRows:Array<Component> = [];
+  var selectedRow:Null<Component> = null;
+  var pageTitleRows:Array<Component> = [];
+  var rowFadeTweens:Array<FlxTween> = [];
 
   // ---- source-nf 风格顶栏搜索 / 重置 / 侧栏折叠 ----
   var searchBox:Null<Box> = null;
@@ -162,6 +193,17 @@ class OptionsState extends FlatUIState
    */
   public static var pendingPage:Null<String> = null;
 
+  /**
+   * 进入设置界面前调用：在转场黑幕覆盖期间提前把 Android 屏幕切到竖屏，
+   * 这样 `OptionsState.create()` 第一帧就能按竖屏尺寸构建，无需再显示竖屏加载页。
+   */
+  public static function prepareMobileEntry():Void
+  {
+    #if mobile
+    funkin.mobile.util.MobileOrientation.setPortrait(true);
+    #end
+  }
+
   // ---- 彩蛋（输入 DEBUG 触发，仿 TitleState） ----
   final allowedKeys:String = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   final easterEggKeys:Array<String> = ['debug'];
@@ -169,6 +211,45 @@ class OptionsState extends FlatUIState
   var easterEggTriggered:Bool = false;
 
   static inline final UI_FONT_SIZE:Int = 22;
+
+  // ========================================================================
+  // 移动端竖屏（iOS 设置风格）
+  // ========================================================================
+  var mobileLayout:Bool = false;
+  var mobileCanvasWidth:Int = 0;
+  var mobileCanvasHeight:Int = 0;
+  var mobileBgScrim:Null<FlxSprite> = null;
+  var mobileWaitText:Null<FlxText> = null;
+  var mobileRootPage:Bool = true;
+  var mobileTitleLabel:Null<Label> = null;
+  var mobileBackButton:Null<Button> = null;
+  var mobileCategories:Array<{id:String, label:String, section:String}> = [];
+  var mobileLeavingTo:Null<Void->FlxState> = null;
+  var mobilePendingAction:Null<Void->Void> = null;
+  var mobileLeaveElapsed:Float = 0;
+  var mobileTitleTween:Null<FlxTween> = null;
+
+  /// 当前页面/按钮上的按压反馈补间（切页或销毁时统一取消并复位）。
+  var buttonFxTweens:Array<{tween:FlxTween, target:Component, baseY:Float}> = [];
+
+  // ---- 下拉框弹层动画 / 外观 ----
+  var dropdownPopups:Map<DropDown, Box> = new Map();
+  var dropdownTweens:Map<DropDown, FlxTween> = new Map();
+  var dropdownTargetTops:Map<DropDown, Float> = new Map();
+  var suppressDropDownFx:Bool = false;
+
+  // ---- HaxeUI 滑块：扁平样式 + 拖动光环动效 ----
+  var sliderGlow:Null<FlxSprite> = null;
+  var sliderGlowTween:Null<FlxTween> = null;
+  var sliderRingSize:Float = 0;
+  var activeSlider:Null<Slider> = null;
+  var sliderThumbs:Map<Slider, Component> = new Map();
+
+  static inline final MOBILE_ROW_SLOT:Float = 132;
+  static inline final MOBILE_ROW_HEIGHT:Float = 124;
+  static inline final MOBILE_ROW_RADIUS:Float = 22;
+  static inline final MOBILE_PAD_X:Float = 44;
+  static inline final MOBILE_NAV_HEIGHT:Float = 150;
 
   public function new()
   {
@@ -189,30 +270,69 @@ class OptionsState extends FlatUIState
     // HaxeUI 根组件（MusicBeatState 基类 + haxeui-flixel root Box）。
     super.create();
 
+    #if mobile
+    mobileLayout = true;
+    // 入口处通常已经提前调用过 setPortrait(true)；这里再保险一次，但不再等待/显示加载页。
+    funkin.mobile.util.MobileOrientation.setPortrait(true);
+    #end
+
     // 鼓点背景音。
     drumsBG = FunkinSound.load(Paths.music('offsetsLoop/drumsLoop'), 0, true, false, false, false);
 
-    // 背景：菜单同款 menuBG（保持原色，铺满屏幕并等比放大），上面只压一层很淡的暗色保证文字可读。
-    var menuBG:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menuBG'));
-    menuBG.antialiasing = true;
-    menuBG.setGraphicSize(Std.int(FlxG.width * 1.1));
-    menuBG.updateHitbox();
-    menuBG.screenCenter();
-    menuBG.scrollFactor.set();
-    menuBG.zIndex = -100;
-    add(menuBG);
+    if (!mobileLayout)
+    {
+      // 背景：菜单同款 menuBG。仿 source-nf 的 `ChangeSprite` + `MoveSprite`：
+      // 按 1.05 倍铺满屏幕，再在 update 里跟随指针做指数缓动（非线性、帧率无关）。
+      optionsBG = new FlxSprite().loadGraphic(Paths.image('menuBG'));
+      optionsBG.antialiasing = true;
+      optionsBG.scrollFactor.set();
+      optionsBG.zIndex = -100;
+      add(optionsBG);
+      layoutOptionsBackground();
 
-    final bgScrim:FlxSprite = new FlxSprite(0, 0);
-    bgScrim.makeGraphic(FlxG.width + 4, FlxG.height + 4, 0x33000000);
-    bgScrim.scrollFactor.set();
-    bgScrim.active = false;
-    bgScrim.zIndex = -90;
-    add(bgScrim);
+      // 侧栏选中高亮：整块由 State 画，切换分类时平滑滑到新项（FlatNavItem 设 externalSelection）。
+      navSelectionBg = new FlxSprite();
+      navSelectionBg.loadGraphic(Paths.image('options/nav_selected'));
+      navSelectionBg.antialiasing = true;
+      navSelectionBg.scrollFactor.set();
+      navSelectionBg.visible = false;
+      navSelectionBg.zIndex = 105;
+      add(navSelectionBg);
 
-    // source-nf 三块深色半透明底板：左侧分组栏 / 右侧顶栏 / 底部说明栏（全部用 PNG 贴图）。
-    add(makeSkinBar(0, 0, SIDEBAR_WIDTH + 1, FlxG.height + 1, 'bar_bg'));
-    add(makeSkinBar(SIDEBAR_WIDTH, 0, FlxG.width - SIDEBAR_WIDTH + 1, BAR_HEIGHT + 1, 'bar_bg'));
-    add(makeSkinBar(0, FlxG.height - BAR_HEIGHT, FlxG.width + 1, BAR_HEIGHT + 1, 'down_bg'));
+      // 选中项左侧的蓝色竖条也跟选中底共用同一套缓动坐标，切分类时一起非线性滑过去。
+      navSelectionBar = new FlxSprite();
+      navSelectionBar.loadGraphic(Paths.image('options/accent_bar'));
+      navSelectionBar.antialiasing = true;
+      navSelectionBar.scrollFactor.set();
+      navSelectionBar.visible = false;
+      navSelectionBar.zIndex = 106;
+      add(navSelectionBar);
+
+      // 行选中框：仿参考图的圆角描边，切换选中行时非线性滑动到新行。
+      rowSelectionFrame = new FlxSprite();
+      rowSelectionFrame.antialiasing = true;
+      rowSelectionFrame.scrollFactor.set();
+      rowSelectionFrame.visible = false;
+      rowSelectionFrame.zIndex = 115;
+      add(rowSelectionFrame);
+
+      final bgScrim:FlxSprite = new FlxSprite(0, 0);
+      bgScrim.makeGraphic(FlxG.width + 4, FlxG.height + 4, 0x33000000);
+      bgScrim.scrollFactor.set();
+      bgScrim.active = false;
+      bgScrim.zIndex = -90;
+      add(bgScrim);
+
+      // source-nf 三块深色半透明底板：左侧分组栏 / 右侧顶栏 / 底部说明栏（全部用 PNG 贴图）。
+      add(makeSkinBar(0, 0, SIDEBAR_WIDTH + 1, FlxG.height + 1, 'bar_bg'));
+      add(makeSkinBar(SIDEBAR_WIDTH, 0, FlxG.width - SIDEBAR_WIDTH + 1, BAR_HEIGHT + 1, 'bar_bg'));
+      add(makeSkinBar(0, FlxG.height - BAR_HEIGHT, FlxG.width + 1, BAR_HEIGHT + 1, 'down_bg'));
+    }
+    else
+    {
+      // 移动端竖屏：直接创建背景，不再先画「正在切换竖屏设置…」等待页。
+      createMobileBackground();
+    }
 
     FlatTip.suppressTooltip = true;
     listenSearchText(true);
@@ -220,6 +340,8 @@ class OptionsState extends FlatUIState
     // HaxeUI 需要鼠标。
     Cursor.show();
 
+    // 直接在当前帧构建界面（无加载页）；若此时屏幕尚未旋到竖屏，
+    // update 里检测到画布尺寸变化后会无缝重排一次并播放入场动画。
     buildUI();
     buildOptionDescBar();
 
@@ -238,9 +360,20 @@ class OptionsState extends FlatUIState
     // 所以先同步一次，再在 update 里轮询增量。
     syncModPages();
 
+    // 滑块拖动光环（zIndex 在 HaxeUI root 之上，只在拖动时显示）。
+    ensureSliderGlowSprite();
+
     // 按 zIndex 重排绘制顺序：root(zIndex=110) 必须绘制在 menuBG(zIndex=-100) 之上。
     // （FlxState 不会自动按 zIndex 排序，ChartEditorState 同样在 create 末尾调用 refresh()。）
     refresh();
+
+    if (mobileLayout)
+    {
+      mobileCanvasWidth = Std.int(FlxG.width);
+      mobileCanvasHeight = Std.int(FlxG.height);
+      // 首次进入不再有等待页：直接让设置页标题 + 分组卡片做淡入/滑入入场动画。
+      startMobileEntrance();
+    }
 
     // 注意：这里【不能】开 menuBump。HaxeUI 的 root 挂在 default camera 上，
     // 而 menuBump 每拍缩放 FlxG.camera.zoom —— UI 会跟着抖，且 haxeui-flixel 的
@@ -346,8 +479,369 @@ class OptionsState extends FlatUIState
   static inline final ENUM_ITEM_HEIGHT:Float = 36;
   static inline final ENUM_FONT_SIZE:Int = 16;
 
+  // ========================================================================
+  // 移动端竖屏布局（iOS Settings 风格）
+  // ========================================================================
+
+  function createMobileBackground():Void
+  {
+    // 移动端竖屏背景：menuBG 等比铺满 + 指针视差，再压一层半透明遮罩保证卡片和文字可读。
+    optionsBG = new FlxSprite().loadGraphic(Paths.image('menuBG'));
+    optionsBG.antialiasing = true;
+    optionsBG.scrollFactor.set();
+    optionsBG.zIndex = -100;
+    add(optionsBG);
+    layoutOptionsBackground();
+
+    mobileBgScrim = new FlxSprite(0, 0);
+    mobileBgScrim.makeGraphic(Std.int(FlxG.width) + 4, Std.int(FlxG.height) + 4, FlatUI.isDark ? 0x8C000000 : 0x59000000);
+    mobileBgScrim.scrollFactor.set();
+    mobileBgScrim.active = false;
+    mobileBgScrim.zIndex = -90;
+    add(mobileBgScrim);
+  }
+
+  /**
+   * 首次进入 / 旋转完成后播放设置页入场：标题淡入 + 分组卡片依次滑入淡入。
+   * 替代原来的「正在切换竖屏设置…」等待加载页。
+   */
+  function startMobileEntrance():Void
+  {
+    animateMobileTitle();
+    if (pageScroll != null) animatePageRowsIn(1);
+  }
+
+  /**
+   * 进入设置时若 Android 还没旋完屏（比如从站内其它页面返回），
+   * 画布尺寸变化后把 HaxeUI 页面重排到新尺寸，不显示加载页也不留错位。
+   */
+  function relayoutMobileForCanvas():Void
+  {
+    if (!mobileLayout) return;
+    mobileCanvasWidth = Std.int(FlxG.width);
+    mobileCanvasHeight = Std.int(FlxG.height);
+
+    if (mobileBgScrim != null)
+    {
+      mobileBgScrim.makeGraphic(Std.int(FlxG.width) + 4, Std.int(FlxG.height) + 4, FlatUI.isDark ? 0x8C000000 : 0x59000000);
+    }
+    layoutOptionsBackground();
+
+    final prevPage:String = currentPageId != '' ? currentPageId : 'root';
+    suppressDropDownFx = true;
+    cancelRowFadeTweens();
+    pageScroll = null;
+    pageContainer = null;
+    mobileBackButton = null;
+    mobileTitleLabel = null;
+    resetBtn = null;
+
+    root.removeAllComponents();
+    buildMobileUI();
+    if (prevPage != 'root')
+    {
+      showMobilePage(prevPage, false);
+    }
+
+    try
+    {
+      @:privateAccess haxe.ui.core.Screen.instance.onContainerResize();
+    }
+    catch (e:Dynamic) {}
+
+    refresh();
+    suppressDropDownFx = false;
+    startMobileEntrance();
+  }
+
+  function addMobileCategory(id:String, label:String, section:String):Void
+  {
+    mobileCategories.push({id: id, label: label, section: section});
+  }
+
+  function mobileCategoryLabel(id:String):String
+  {
+    for (cat in mobileCategories)
+    {
+      if (cat.id == id) return cat.label;
+    }
+    if (id.startsWith('modpage:')) return id.substr('modpage:'.length);
+    return '设置';
+  }
+
+  function buildMobileUI():Void
+  {
+    root.percentWidth = 100;
+    root.percentHeight = 100;
+    root.zIndex = 110;
+    root.padding = 0;
+    applyFont(root);
+    root.customStyle.fontSize = 38;
+    root.customStyle.backgroundColor = FlatUI.BG;
+    // 根容器透明，让下面的 menuBG 背景透出来（遮罩由 createMobileBackground 的 bgScrim 负责）。
+    root.customStyle.backgroundOpacity = 0.0;
+
+    // 分类与桌面端保持同一组入口（移动端隐藏「开发人员」、保留「虚拟按键」）。
+    mobileCategories = [];
+    addMobileCategory('preferences', L10n.t('options.ui_偏好设置_074629'), '通用');
+    addMobileCategory('graphics', L10n.t('options.ui_图形_9be72b'), '通用');
+    addMobileCategory('audio', L10n.t('options.ui_音频_726dd5'), '通用');
+    addMobileCategory('personalization', L10n.t('options.ui_个性化_45b21b'), '通用');
+    addMobileCategory('controls', L10n.t('options.ui_键位_b29ac5'), '游玩');
+    #if (mobile || virtual_controls)
+    addMobileCategory('hitbox', L10n.t('options.ui_虚拟按键_ab6a07'), '游玩');
+    #end
+    addMobileCategory('psychSettings', 'Psych 设置', '引擎');
+    addMobileCategory('codenameSettings', 'Codename 设置', '引擎');
+    #if FEATURE_LAG_ADJUSTMENT
+    addMobileCategory('offsets', L10n.t('options.ui_延迟调整_df0d9a'), '游玩');
+    #end
+    addMobileCategory('mods', L10n.t('options.ui_Mod管理_575492'), '模组');
+    addMobileCategory('modSettings', L10n.t('options.ui_Mod设置_5888d9'), '模组');
+    addMobileCategory('vsliceModOptions', L10n.t('options.ui_VSlice自定义选项_d31090'), '模组');
+    #if android
+    addMobileCategory('dataFolder', L10n.t('options.ui_打开数据文件夹_48c214'), '系统');
+    #end
+    addMobileCategory('mystery', L10n.t('options.ui_作弊码_e31b3b'), '系统');
+
+    final page:VBox = new VBox();
+    page.percentWidth = 100;
+    page.percentHeight = 100;
+    page.paddingLeft = MOBILE_PAD_X;
+    page.paddingRight = MOBILE_PAD_X;
+    page.paddingTop = 54;
+    page.paddingBottom = 64;
+    page.verticalSpacing = 18;
+    applyFont(page);
+    root.addComponent(page);
+
+    // iOS 风格顶部导航栏：左侧返回 / 中间大标题 / 右侧重置。
+    var nav:HBox = new HBox();
+    nav.percentWidth = 100;
+    nav.height = MOBILE_NAV_HEIGHT;
+    nav.verticalAlign = 'center';
+    nav.horizontalSpacing = 18;
+    applyFont(nav);
+    page.addComponent(nav);
+
+    mobileBackButton = new Button();
+    mobileBackButton.text = '‹ 返回';
+    mobileBackButton.fontSize = 48;
+    mobileBackButton.color = FlatUI.ACCENT;
+    mobileBackButton.paddingLeft = 12;
+    mobileBackButton.paddingRight = 12;
+    mobileBackButton.paddingTop = 10;
+    mobileBackButton.paddingBottom = 10;
+    mobileBackButton.customStyle.backgroundColor = FlatUI.BG;
+    mobileBackButton.customStyle.backgroundColorEnd = FlatUI.BG;
+    mobileBackButton.customStyle.backgroundOpacity = 0.0;
+    mobileBackButton.customStyle.borderSize = 0;
+    applyFont(mobileBackButton);
+    mobileBackButton.onClick = function(_:MouseEvent)
+    {
+      if (mobileRootPage) exitToMainMenu();
+      else showPage('root');
+    };
+    attachPressFx(mobileBackButton, 0.55, 0.82);
+    nav.addComponent(mobileBackButton);
+
+    mobileTitleLabel = FlatUI.caption('设置', 84, FlatUI.TEXT);
+    mobileTitleLabel.customStyle.fontBold = true;
+    mobileTitleLabel.verticalAlign = 'center';
+    mobileTitleLabel.percentWidth = 60;
+    applyFont(mobileTitleLabel);
+    nav.addComponent(mobileTitleLabel);
+
+    nav.addComponent(FlatUI.stretch());
+
+    resetBtn = makeFlatButton(L10n.t('options.ui_重置_8c2d14'), false);
+    resetBtn.width = 220;
+    resetBtn.height = 92;
+    resetBtn.fontSize = 40;
+    resetBtn.horizontalAlign = 'center';
+    resetBtn.verticalAlign = 'center';
+    resetBtn.onClick = function(_:MouseEvent)
+    {
+      onResetButtonClicked();
+    };
+    applyFont(resetBtn);
+    attachPressFx(resetBtn);
+    nav.addComponent(resetBtn);
+
+    pageContainer = new Box();
+    pageContainer.percentWidth = 100;
+    pageContainer.percentHeight = 100;
+    pageContainer.padding = 0;
+    applyFont(pageContainer);
+    page.addComponent(pageContainer);
+
+    final initialPage:Null<String> = pendingPage;
+    pendingPage = null;
+    showPage(initialPage ?? 'root');
+  }
+
+  function updateMobileNav(title:String, isRoot:Bool):Void
+  {
+    mobileRootPage = isRoot;
+    if (mobileTitleLabel != null)
+    {
+      mobileTitleLabel.text = title;
+      FlatUI.repaint(mobileTitleLabel);
+    }
+    if (mobileBackButton != null)
+    {
+      mobileBackButton.text = isRoot ? '‹ 返回' : '‹ 设置';
+      FlatUI.repaint(mobileBackButton);
+    }
+    if (resetBtn != null) resetBtn.visible = !isRoot;
+  }
+
+  function showMobilePage(id:String, animateSwitch:Bool):Void
+  {
+    final wasRoot:Bool = mobileRootPage;
+    final goingBack:Bool = (id == 'root' && !wasRoot);
+    mobileRootPage = (id == 'root');
+    suppressDropDownFx = true;
+    cancelRowFadeTweens();
+    pageResetActions = [];
+    rowSearchEntries = [];
+    selectableRows = [];
+    pageTitleRows = [];
+    selectedRow = null;
+    selectedSidebarItem = null;
+    pageContainer.removeAllComponents();
+
+    pageScroll = new FlatScroll();
+    pageScroll.slotHeight = MOBILE_ROW_SLOT;
+    pageContainer.addComponent(pageScroll);
+
+    if (id == 'root')
+    {
+      currentPageId = 'root';
+      updateMobileNav('设置', true);
+      buildMobileRootPage(pageScroll);
+    }
+    else
+    {
+      updateMobileNav(mobileCategoryLabel(id), false);
+      try
+      {
+        buildPageContent(id);
+      }
+      catch (error:Dynamic)
+      {
+        trace(' WARNING '.warning() + '[OptionsState] 构建页面 "$id" 失败：$error');
+        var hint:Label = FlatUI.caption('这一页加载失败：$error', 26, FlatUI.TEXT_DIM);
+        hint.percentWidth = 100;
+        hint.wordWrap = true;
+        hint.height = 120;
+        addPageRow(hint, 2);
+      }
+    }
+
+    selectedRow = selectableRows.length > 0 ? selectableRows[0] : null;
+    attachPageButtonFx();
+    if (animateSwitch)
+    {
+      animateMobileTitle();
+      animatePageRowsIn(goingBack ? -1 : 1);
+    }
+    else
+    {
+      for (row in selectableRows)
+      {
+        if (row != null) row.alpha = 1;
+      }
+    }
+    suppressDropDownFx = false;
+  }
+
+  function animateMobileTitle():Void
+  {
+    if (mobileTitleLabel == null) return;
+    if (mobileTitleTween != null)
+    {
+      if (mobileTitleTween.active) mobileTitleTween.cancel();
+      mobileTitleTween = null;
+    }
+    mobileTitleLabel.alpha = 0.0;
+    final tw:FlxTween = FlxTween.tween(mobileTitleLabel, {alpha: 1}, 0.32, {
+      ease: FlxEase.cubeOut,
+      startDelay: 0.03
+    });
+    mobileTitleTween = tw;
+    tw.onComplete = function(_:FlxTween)
+    {
+      if (mobileTitleTween == tw) mobileTitleTween = null;
+    };
+  }
+
+  function buildMobileRootPage(scroll:FlatScroll):Void
+  {
+    var lastSection:String = '';
+    for (cat in mobileCategories)
+    {
+      if (cat.section != lastSection)
+      {
+        lastSection = cat.section;
+        var header:Label = FlatUI.caption(cat.section, 40, FlatUI.TEXT_DIM);
+        header.percentWidth = 100;
+        header.paddingLeft = 16;
+        header.paddingTop = 24;
+        header.verticalAlign = 'bottom';
+        applyFont(header);
+        addPageRow(header, 1);
+      }
+
+      var card:Box = new Box();
+      card.percentWidth = 100;
+      card.paddingLeft = 30;
+      card.paddingRight = 26;
+      applyFont(card);
+      card.customStyle.backgroundColor = FlatUI.isDark ? 0x1C1C1E : 0xFFFFFF;
+      card.customStyle.backgroundOpacity = 1.0;
+      card.customStyle.borderRadius = MOBILE_ROW_RADIUS;
+      card.customStyle.borderSize = 0;
+
+      var row:HBox = new HBox();
+      row.percentWidth = 100;
+      row.percentHeight = 100;
+      row.verticalAlign = 'center';
+      applyFont(row);
+      card.addComponent(row);
+
+      var label:Label = FlatUI.caption(cat.label, 48, FlatUI.TEXT);
+      label.verticalAlign = 'center';
+      applyFont(label);
+      row.addComponent(label);
+
+      var spacer:Box = FlatUI.stretch();
+      row.addComponent(spacer);
+
+      var chevron:Label = FlatUI.caption('›', 64, FlatUI.TEXT_DIM);
+      chevron.verticalAlign = 'center';
+      applyFont(chevron);
+      row.addComponent(chevron);
+
+      final catId:String = cat.id;
+      card.onClick = function(_:MouseEvent)
+      {
+        selectCategory(catId);
+      };
+      attachPressFx(card, 0.72, 0.94);
+
+      rowSearchEntries.push({view: card, text: cat.label});
+      addPageRow(card, 1);
+    }
+  }
+
   function buildUI():Void
   {
+    if (mobileLayout)
+    {
+      buildMobileUI();
+      return;
+    }
     root.percentWidth = 100;
     root.percentHeight = 100;
     root.zIndex = 110;
@@ -442,6 +936,7 @@ class OptionsState extends FlatUIState
     {
       exitToMainMenu();
     };
+    attachPressFx(backButton);
     sidebar.addComponent(backButton);
 
     // ---- 右侧区域 ----
@@ -502,6 +997,7 @@ class OptionsState extends FlatUIState
       onResetButtonClicked();
     };
     applyFont(resetBtn);
+    attachPressFx(resetBtn);
     topBar.addComponent(resetBtn);
 
     // 中间内容卡片（仿 OptionCata：深色半透明圆角卡片 + 2% 左右留白）
@@ -549,6 +1045,7 @@ class OptionsState extends FlatUIState
       clearDataPrompt();
     };
     applyFont(specialBtn);
+    attachPressFx(specialBtn);
     bottomBar.addComponent(specialBtn);
 
     updateSearchLabel();
@@ -565,6 +1062,8 @@ class OptionsState extends FlatUIState
     #if (mobile || virtual_controls)
     addCategory('hitbox', L10n.t('options.ui_虚拟按键_ab6a07'));
     #end
+    addCategory('psychSettings', 'Psych 设置');
+    addCategory('codenameSettings', 'Codename 设置');
     addCategory('mods', L10n.t('options.ui_Mod管理_575492'));
     addCategory('modSettings', L10n.t('options.ui_Mod设置_5888d9'));
     addCategory('vsliceModOptions', L10n.t('options.ui_VSlice自定义选项_d31090'));
@@ -590,7 +1089,7 @@ class OptionsState extends FlatUIState
   {
     var button:Button = new Button();
     button.text = text;
-    button.fontSize = fontSize;
+    button.fontSize = mobileLayout ? Math.round(fontSize * 2.0) : fontSize;
     button.color = 0xFFFFFF;
     button.paddingLeft = 12;
     button.paddingRight = 12;
@@ -603,6 +1102,7 @@ class OptionsState extends FlatUIState
 
   function addCategory(id:String, label:String):Void
   {
+    if (mobileLayout) return;
     var item:FlatNavItem = makeSidebarItem(label);
     item.onClick = function(_:MouseEvent)
     {
@@ -617,7 +1117,11 @@ class OptionsState extends FlatUIState
    */
   function makeSidebarItem(label:String):FlatNavItem
   {
-    return new FlatNavItem(label, SIDEBAR_ROW);
+    final item:FlatNavItem = new FlatNavItem(label, SIDEBAR_ROW);
+    // 选中底由 `navSelectionBg` 整块滑动绘制，避免新旧两项同时亮起/硬切。
+    item.externalSelection = true;
+    attachPressFx(item);
+    return item;
   }
 
   /**
@@ -656,6 +1160,7 @@ class OptionsState extends FlatUIState
    */
   function buildOptionDescBar():Void
   {
+    if (mobileLayout) return;
     final x:Float = SIDEBAR_WIDTH + Math.round(FlxG.width * 0.02);
     final w:Int = Std.int(Math.max(160, FlxG.width - x - Math.round(FlxG.width * 0.15) - Math.round(FlxG.width * 0.02) - 16));
     final barH:Float = BAR_HEIGHT;
@@ -769,6 +1274,9 @@ class OptionsState extends FlatUIState
 
   override function destroy():Void
   {
+    if (mobileLayout) funkin.mobile.util.MobileOrientation.setPortrait(false);
+    suppressDropDownFx = true;
+    cancelRowFadeTweens();
     listenSearchText(false);
     FlatTip.suppressTooltip = false;
     super.destroy();
@@ -777,10 +1285,10 @@ class OptionsState extends FlatUIState
   function makeFlatButton(text:String, accent:Bool):Button
   {
     var button:Button = makeNfBarButton(text, 16);
-    button.paddingLeft = 16;
-    button.paddingRight = 16;
-    button.paddingTop = 9;
-    button.paddingBottom = 9;
+    button.paddingLeft = mobileLayout ? 26 : 16;
+    button.paddingRight = mobileLayout ? 26 : 16;
+    button.paddingTop = mobileLayout ? 16 : 9;
+    button.paddingBottom = mobileLayout ? 16 : 9;
     if (accent) FlatUI.applySkin(button, 'button_accent', 12, 12, 52, 24);
     return button;
   }
@@ -810,14 +1318,31 @@ class OptionsState extends FlatUIState
 
   function showPage(id:String):Void
   {
+    if (mobileLayout)
+    {
+      showMobilePage(id, currentPageId != '' && currentPageId != id);
+      return;
+    }
+    final previousPageId:String = currentPageId;
+    final animateSwitch:Bool = previousPageId != '' && previousPageId != id;
+
+    suppressDropDownFx = true;
+
     // 高亮当前分类（仅视觉提示）。
+    selectedSidebarItem = null;
     for (catId => item in sidebarButtons)
     {
-      item.selected = (catId == id);
+      final isSelected:Bool = (catId == id);
+      item.selected = isSelected;
+      if (isSelected) selectedSidebarItem = item;
     }
 
+    cancelRowFadeTweens();
     pageResetActions = [];
     rowSearchEntries = [];
+    selectableRows = [];
+    pageTitleRows = [];
+    selectedRow = null;
     pageContainer.removeAllComponents();
 
     // 单列 + 等槽滚动列表。不能直接用 haxeui 的 ScrollView：flixel 后端没有它的实现，
@@ -842,6 +1367,663 @@ class OptionsState extends FlatUIState
       hint.paddingLeft = 8;
       addPageRow(hint, 2);
     }
+
+    // 选中框默认落在第一行（和参考图一致：鼠标不在列表上时也保留一个当前项）。
+    selectedRow = selectableRows.length > 0 ? selectableRows[0] : null;
+    attachPageButtonFx();
+
+    if (animateSwitch)
+    {
+      animatePageRowsIn(1);
+    }
+    else
+    {
+      for (row in selectableRows)
+      {
+        if (row != null) row.alpha = 1;
+      }
+    }
+    suppressDropDownFx = false;
+  }
+
+  function cancelRowFadeTweens():Void
+  {
+    for (tw in rowFadeTweens)
+    {
+      if (tw != null) tw.cancel();
+    }
+    rowFadeTweens = [];
+
+    if (pageScroll != null) pageScroll.cancelIntro();
+
+    if (mobileTitleTween != null)
+    {
+      if (mobileTitleTween.active) mobileTitleTween.cancel();
+      mobileTitleTween = null;
+    }
+
+    for (fx in buttonFxTweens)
+    {
+      if (fx.tween != null && fx.tween.active) fx.tween.cancel();
+      if (fx.target != null)
+      {
+        fx.target.alpha = 1;
+        fx.target.y = fx.baseY;
+      }
+    }
+    buttonFxTweens = [];
+
+    cancelDropDownFx();
+    cancelSliderGlow();
+  }
+
+  /**
+   * 切换分类时的新页入场：行按顺序淡入 + 侧向轻滑入位。
+   * `direction = 1` 从右滑入（进入设置分组 / 切换分类），`-1` 从左滑入（返回设置首页）。
+   * 只对真正切页触发；搜索过滤/重置重建同一页不抖。
+   */
+  function animatePageRowsIn(direction:Int = 1):Void
+  {
+    if (pageScroll == null) return;
+    final rows:Array<Component> = pageScroll.getRowViews();
+    final stagger:Float = mobileLayout ? 0.028 : 0.018;
+    final duration:Float = mobileLayout ? 0.3 : 0.24;
+    pageScroll.playIntro(direction, mobileLayout ? 0.36 : 0.28, mobileLayout ? 48 : 28, stagger);
+
+    var index:Int = 0;
+    for (row in rows)
+    {
+      if (row != null)
+      {
+        row.alpha = 0;
+        final delay:Float = index * stagger;
+        final current:Component = row;
+        final tw:FlxTween = FlxTween.tween(current, {alpha: 1}, duration, {
+          ease: FlxEase.cubeOut,
+          startDelay: delay,
+          onComplete: function(_:FlxTween)
+          {
+            current.alpha = 1;
+          }
+        });
+        rowFadeTweens.push(tw);
+        index++;
+      }
+    }
+  }
+
+  /**
+   * 给当前页里的所有 Button 挂上按压动画（按下微沉 + 回弹），
+   * 覆盖页面内直接 `new Button()` 的控件，不需要逐个改造。
+   */
+  function attachPageButtonFx():Void
+  {
+    if (pageScroll == null) return;
+    attachButtonFxRecursive(pageScroll);
+  }
+
+  function attachButtonFxRecursive(component:Component):Void
+  {
+    if (component == null) return;
+    // Slider 内部的拇指/轨道是 HaxeUI 自己管理的 Button，不能被通用按压动画改 alpha/y。
+    if (Std.isOfType(component, Slider)) return;
+    if (Std.isOfType(component, Button)) attachPressFx(component);
+    for (child in component.childComponents)
+    {
+      attachButtonFxRecursive(child);
+    }
+  }
+
+  /**
+   * 通用按压/悬停反馈：
+   * - 悬停：轻微提亮（透明度微降，桌面端）；
+   * - 按下：0.06s 快速压暗 + 向下沉 2~5px；
+   * - 松开：backOut 回弹到原位。
+   * 用 alpha + y（FlxSpriteGroup 子位移）实现，不触碰 HaxeUI 的布局尺寸，避免命中框漂移。
+   */
+  function attachPressFx(component:Component, pressAlpha:Float = 0.68, hoverAlpha:Float = 0.93):Void
+  {
+    if (component == null) return;
+    final baseY:Float = component.y;
+    final pressOffset:Float = mobileLayout ? 5 : 2;
+    var pressed:Bool = false;
+    var hovered:Bool = false;
+    var alphaTween:Null<FlxTween> = null;
+    var moveTween:Null<FlxTween> = null;
+
+    function track(tw:FlxTween, isAlpha:Bool):Void
+    {
+      final entry = {tween: tw, target: component, baseY: baseY};
+      buttonFxTweens.push(entry);
+      tw.onComplete = function(_:FlxTween)
+      {
+        buttonFxTweens.remove(entry);
+        if (isAlpha)
+        {
+          if (alphaTween == tw) alphaTween = null;
+        }
+        else
+        {
+          if (moveTween == tw) moveTween = null;
+        }
+      };
+    }
+
+    function toAlpha(target:Float, duration:Float, ease:Float->Float):Void
+    {
+      if (alphaTween != null)
+      {
+        if (alphaTween.active) alphaTween.cancel();
+        alphaTween = null;
+      }
+      if (Math.abs(component.alpha - target) < 0.001)
+      {
+        component.alpha = target;
+        return;
+      }
+      final tw:FlxTween = FlxTween.tween(component, {alpha: target}, duration, {ease: ease});
+      alphaTween = tw;
+      track(tw, true);
+    }
+
+    function toY(target:Float, duration:Float, ease:Float->Float):Void
+    {
+      if (moveTween != null)
+      {
+        if (moveTween.active) moveTween.cancel();
+        moveTween = null;
+      }
+      if (Math.abs(component.y - target) < 0.001)
+      {
+        component.y = target;
+        return;
+      }
+      final tw:FlxTween = FlxTween.tween(component, {y: target}, duration, {ease: ease});
+      moveTween = tw;
+      track(tw, false);
+    }
+
+    component.registerEvent(MouseEvent.MOUSE_OVER, function(_:MouseEvent)
+    {
+      hovered = true;
+      if (!pressed) toAlpha(hoverAlpha, 0.12, FlxEase.quadOut);
+    });
+
+    component.registerEvent(MouseEvent.MOUSE_OUT, function(_:MouseEvent)
+    {
+      hovered = false;
+      pressed = false;
+      toAlpha(1.0, 0.16, FlxEase.quadOut);
+      toY(baseY, 0.16, FlxEase.quadOut);
+    });
+
+    component.registerEvent(MouseEvent.MOUSE_DOWN, function(_:MouseEvent)
+    {
+      pressed = true;
+      toAlpha(pressAlpha, 0.06, FlxEase.quadOut);
+      toY(baseY + pressOffset, 0.06, FlxEase.quadOut);
+    });
+
+    component.registerEvent(MouseEvent.MOUSE_UP, function(_:MouseEvent)
+    {
+      if (!pressed) return;
+      pressed = false;
+      toAlpha(hovered ? hoverAlpha : 1.0, 0.22, FlxEase.backOut);
+      toY(baseY, 0.24, FlxEase.backOut);
+    });
+  }
+
+  // ========================================================================
+  // HaxeUI 滑块：扁平轨道/填充/圆形滑块 + 拖动光环动效
+  // ========================================================================
+
+  function ensureSliderGlowSprite():Void
+  {
+    if (sliderGlow != null) return;
+    sliderGlow = new FlxSprite();
+    sliderGlow.scrollFactor.set();
+    sliderGlow.antialiasing = true;
+    sliderGlow.visible = false;
+    sliderGlow.zIndex = 112;
+    add(sliderGlow);
+  }
+
+  /**
+   * 统一下拉条（HorizontalSlider）的外观：
+   * - 轨道：主题 TRACK 圆角细条（移动端加粗），去掉默认渐变描边和内阴影；
+   * - 已填充部分：主题 ACCENT 圆角条；
+   * - 滑块：白色圆形按钮 + 细描边（移动端触控尺寸更大）；
+   * - 拖动时在滑块周围显示一圈主题色光环（见 onSliderDrag）。
+   */
+  function styleFlatSlider(slider:Slider):Void
+  {
+    if (slider == null) return;
+    ensureSliderGlowSprite();
+
+    final trackH:Float = mobileLayout ? 16 : 8;
+    final knob:Float = mobileLayout ? 44 : 18;
+
+    slider.paddingLeft = mobileLayout ? 6 : 4;
+    slider.paddingRight = mobileLayout ? 6 : 4;
+    slider.paddingTop = 0;
+    slider.paddingBottom = 0;
+    slider.verticalAlign = 'center';
+
+    final range:Null<Component> = slider.findComponent('range', Component, true);
+    if (range != null)
+    {
+      range.height = trackH;
+      range.verticalAlign = 'center';
+      range.customStyle.height = trackH;
+      range.customStyle.backgroundColor = FlatUI.TRACK;
+      range.customStyle.backgroundColorEnd = FlatUI.TRACK;
+      range.customStyle.backgroundOpacity = 1.0;
+      range.customStyle.borderSize = 0;
+      range.customStyle.borderRadius = trackH / 2;
+      range.customStyle.filter = [];
+      FlatUI.repaint(range);
+    }
+
+    final fill:Null<Component> = slider.findComponent('range-value', Component, true);
+    if (fill != null)
+    {
+      fill.customStyle.backgroundColor = FlatUI.ACCENT;
+      fill.customStyle.backgroundColorEnd = FlatUI.ACCENT;
+      fill.customStyle.backgroundOpacity = 1.0;
+      fill.customStyle.borderSize = 0;
+      fill.customStyle.borderRadius = trackH / 2;
+      fill.customStyle.filter = [];
+      FlatUI.repaint(fill);
+    }
+
+    final thumb:Null<Component> = slider.findComponent('end-thumb', Component, true);
+    if (thumb != null)
+    {
+      thumb.width = knob;
+      thumb.height = knob;
+      thumb.paddingLeft = 0;
+      thumb.paddingRight = 0;
+      thumb.paddingTop = 0;
+      thumb.paddingBottom = 0;
+      thumb.customStyle.width = knob;
+      thumb.customStyle.height = knob;
+      thumb.customStyle.backgroundColor = 0xFFFFFF;
+      thumb.customStyle.backgroundColorEnd = 0xFFFFFF;
+      thumb.customStyle.backgroundOpacity = 1.0;
+      thumb.customStyle.borderSize = 1;
+      thumb.customStyle.borderColor = FlatUI.isDark ? 0x8E8E93 : 0xC7C7CC;
+      thumb.customStyle.borderRadius = knob / 2;
+      thumb.customStyle.filter = [];
+      FlatUI.repaint(thumb);
+      sliderThumbs.set(slider, thumb);
+    }
+
+    slider.registerEvent(DragEvent.DRAG_START, function(_:DragEvent)
+    {
+      onSliderDrag(slider, true);
+    });
+    slider.registerEvent(DragEvent.DRAG_END, function(_:DragEvent)
+    {
+      onSliderDrag(slider, false);
+    });
+  }
+
+  function onSliderDrag(slider:Slider, started:Bool):Void
+  {
+    if (started)
+    {
+      activeSlider = slider;
+      showSliderGlow(slider);
+      return;
+    }
+
+    if (activeSlider == slider)
+    {
+      activeSlider = null;
+      fadeSliderGlow();
+    }
+  }
+
+  function showSliderGlow(slider:Slider):Void
+  {
+    ensureSliderGlowSprite();
+    final ringSize:Float = mobileLayout ? 66 : 36;
+    if (sliderRingSize != ringSize)
+    {
+      sliderRingSize = ringSize;
+      final px:Int = Std.int(ringSize);
+      sliderGlow.makeGraphic(px, px, FlxColor.TRANSPARENT);
+      FlxSpriteUtil.drawRoundRect(sliderGlow, 2, 2, px - 4, px - 4, px - 4, px - 4, FlxColor.TRANSPARENT,
+        {thickness: mobileLayout ? 4 : 2.5, color: 0xFF000000 | FlatUI.ACCENT});
+      sliderGlow.origin.set(px * 0.5, px * 0.5);
+      sliderGlow.offset.set(0, 0);
+    }
+
+    updateSliderGlowPosition();
+
+    if (sliderGlowTween != null)
+    {
+      if (sliderGlowTween.active) sliderGlowTween.cancel();
+      sliderGlowTween = null;
+    }
+
+    sliderGlow.visible = true;
+    sliderGlow.alpha = 0;
+    sliderGlow.scale.set(0.75, 0.75);
+    // 注意：FlxSprite 没有 scaleX/scaleY 属性（VarTween 会因找不到字段直接崩溃），
+    // 缩放必须走 FlxPoint scale.set() 回调。
+    var tw:Null<FlxTween> = null;
+    tw = FlxTween.num(0.0, 1.0, 0.14, {ease: FlxEase.cubeOut}, function(t:Float)
+    {
+      if (sliderGlow == null) return;
+      sliderGlow.alpha = 0.95 * t;
+      final s:Float = 0.75 + 0.25 * t;
+      sliderGlow.scale.set(s, s);
+    });
+    tw.onComplete = function(_:FlxTween)
+    {
+      if (sliderGlowTween == tw) sliderGlowTween = null;
+    };
+    sliderGlowTween = tw;
+  }
+
+  function fadeSliderGlow():Void
+  {
+    if (sliderGlow == null || !sliderGlow.visible) return;
+    if (sliderGlowTween != null)
+    {
+      if (sliderGlowTween.active) sliderGlowTween.cancel();
+      sliderGlowTween = null;
+    }
+
+    var tw:Null<FlxTween> = null;
+    tw = FlxTween.num(0.0, 1.0, 0.18, {ease: FlxEase.cubeOut}, function(t:Float)
+    {
+      if (sliderGlow == null) return;
+      sliderGlow.alpha = 0.95 * (1 - t);
+      final s:Float = 1.0 + 0.2 * t;
+      sliderGlow.scale.set(s, s);
+    });
+    tw.onComplete = function(_:FlxTween)
+    {
+      if (sliderGlowTween == tw) sliderGlowTween = null;
+      if (sliderGlow != null)
+      {
+        sliderGlow.visible = false;
+        sliderGlow.scale.set(1.0, 1.0);
+      }
+    };
+    sliderGlowTween = tw;
+  }
+
+  function updateSliderGlowPosition():Void
+  {
+    if (sliderGlow == null || !sliderGlow.visible || activeSlider == null) return;
+    final thumb:Null<Component> = sliderThumbs.get(activeSlider);
+    if (thumb == null || !isComponentShown(thumb)) return;
+
+    final tw:Float = thumb.width > 1 ? thumb.width : (mobileLayout ? 44 : 18);
+    final th:Float = thumb.height > 1 ? thumb.height : (mobileLayout ? 44 : 18);
+    final cx:Float = thumb.screenLeft + tw * 0.5;
+    final cy:Float = thumb.screenTop + th * 0.5;
+    sliderGlow.x = cx - sliderRingSize * 0.5;
+    sliderGlow.y = cy - sliderRingSize * 0.5;
+  }
+
+  function cancelSliderGlow():Void
+  {
+    activeSlider = null;
+    if (sliderGlowTween != null)
+    {
+      if (sliderGlowTween.active) sliderGlowTween.cancel();
+      sliderGlowTween = null;
+    }
+    if (sliderGlow != null)
+    {
+      sliderGlow.visible = false;
+      sliderGlow.alpha = 0;
+      sliderGlow.scale.set(1.0, 1.0);
+    }
+    sliderThumbs = new Map();
+  }
+
+  // ========================================================================
+  // 下拉框弹层：扁平化外观 + 淡入/淡出上浮动画
+  // ========================================================================
+
+  function setupDropDownFx(dropDown:DropDown, itemHeight:Float, itemFontSize:Int):Void
+  {
+    if (dropDown == null) return;
+    dropDown.registerEvent(UIEvent.OPEN, function(_:UIEvent)
+    {
+      onDropDownOpened(dropDown, itemHeight, itemFontSize);
+    });
+    dropDown.registerEvent(UIEvent.CLOSE, function(_:UIEvent)
+    {
+      onDropDownClosed(dropDown);
+    });
+  }
+
+  function findOpenDropDownPopup():Null<Box>
+  {
+    try
+    {
+      final roots:Array<Component> = @:privateAccess haxe.ui.core.Screen.instance.rootComponents;
+      if (roots == null) return null;
+      var i:Int = roots.length - 1;
+      while (i >= 0)
+      {
+        final c:Component = roots[i];
+        if (c != null && Std.isOfType(c, Box) && c.hasClass('dropdown-popup') && !c.hidden) return cast c;
+        i--;
+      }
+    }
+    catch (e:Dynamic) {}
+    return null;
+  }
+
+  function collectDropDownRenderers(component:Component, out:Array<ItemRenderer>):Void
+  {
+    if (component == null) return;
+    for (child in component.childComponents)
+    {
+      if (child == null) continue;
+      if (Std.isOfType(child, ItemRenderer)) out.push(cast child);
+      collectDropDownRenderers(child, out);
+    }
+  }
+
+  function collectLabels(component:Component, out:Array<Label>):Void
+  {
+    if (component == null) return;
+    for (child in component.childComponents)
+    {
+      if (child == null) continue;
+      if (Std.isOfType(child, Label)) out.push(cast child);
+      collectLabels(child, out);
+    }
+  }
+
+  /**
+   * 弹层打开后统一换成与设置页一致的扁平圆角外观：
+   * 圆角卡片底板、透明列表、选中项柔和主题色高亮、文字使用 MiSans。
+   */
+  function styleDropDownPopup(wrapper:Box, dropDown:DropDown, itemHeight:Float, itemFontSize:Int):Void
+  {
+    final popupBg:Int = FlatUI.isDark ? 0x1C1C1E : 0xFFFFFF;
+
+    wrapper.customStyle.backgroundColor = popupBg;
+    wrapper.customStyle.backgroundColorEnd = popupBg;
+    wrapper.customStyle.backgroundOpacity = 1.0;
+    wrapper.customStyle.borderSize = 0;
+    wrapper.customStyle.borderRadius = mobileLayout ? 26 : 10;
+    wrapper.padding = mobileLayout ? 6 : 2;
+    FlatUI.repaint(wrapper);
+
+    final listView:Null<Component> = wrapper.findComponent(null, haxe.ui.containers.ListView, true);
+    if (listView != null)
+    {
+      listView.customStyle.backgroundColor = 0x000000;
+      listView.customStyle.backgroundColorEnd = 0x000000;
+      listView.customStyle.backgroundOpacity = 0.0;
+      listView.customStyle.borderSize = 0;
+      listView.customStyle.borderRadius = 0;
+      FlatUI.repaint(listView);
+    }
+
+    final renderers:Array<ItemRenderer> = [];
+    collectDropDownRenderers(wrapper, renderers);
+    final selectedIndex:Int = dropDown.selectedIndex;
+    var index:Int = 0;
+    for (r in renderers)
+    {
+      final selected:Bool = r.hasClass(':selected') || index == selectedIndex;
+      r.height = itemHeight;
+      r.paddingLeft = mobileLayout ? 30 : 12;
+      r.paddingRight = mobileLayout ? 30 : 12;
+      r.customStyle.backgroundColor = selected ? (FlatUI.isDark ? FlatUI.ACCENT_SOFT : 0xE5F1FB) : popupBg;
+      r.customStyle.backgroundColorEnd = r.customStyle.backgroundColor;
+      r.customStyle.backgroundOpacity = 1.0;
+      r.customStyle.borderSize = 0;
+      r.customStyle.borderRadius = mobileLayout ? 18 : 6;
+      FlatUI.repaint(r);
+
+      final labels:Array<Label> = [];
+      collectLabels(r, labels);
+      for (label in labels)
+      {
+        applyFont(label);
+        label.fontSize = itemFontSize;
+        label.color = selected ? FlatUI.ACCENT : FlatUI.TEXT;
+        label.verticalAlign = 'center';
+        FlatUI.repaint(label);
+      }
+      index++;
+    }
+  }
+
+  function onDropDownOpened(dropDown:DropDown, itemHeight:Float, itemFontSize:Int):Void
+  {
+    if (suppressDropDownFx) return;
+    final wrapper:Null<Box> = findOpenDropDownPopup();
+    if (wrapper == null) return;
+
+    cancelDropDownTween(dropDown);
+
+    // 清理上一次可能还挂着的旧弹层，避免重开时叠两层。
+    final previous:Null<Box> = dropdownPopups.get(dropDown);
+    if (previous != null && previous != wrapper) removePopupFromScreen(previous);
+
+    dropdownPopups.set(dropDown, wrapper);
+    wrapper.customStyle.pointerEvents = null;
+    styleDropDownPopup(wrapper, dropDown, itemHeight, itemFontSize);
+
+    final targetTop:Float = wrapper.top != null ? wrapper.top : 0.0;
+    dropdownTargetTops.set(dropDown, targetTop);
+    final offset:Float = mobileLayout ? 30 : 12;
+    wrapper.top = targetTop + offset;
+    wrapper.alpha = 0.0;
+
+    // 用 FlxTween.num 手动写 alpha/top：HaxeUI 组件属性走 VarTween 容易因反射不到字段崩溃。
+    var tw:Null<FlxTween> = null;
+    tw = FlxTween.num(0.0, 1.0, 0.24, {ease: FlxEase.cubeOut}, function(t:Float)
+    {
+      if (wrapper == null) return;
+      wrapper.alpha = t;
+      wrapper.top = targetTop + offset * (1 - t);
+    });
+    tw.onComplete = function(_:FlxTween)
+    {
+      if (dropdownTweens.get(dropDown) == tw) dropdownTweens.remove(dropDown);
+      wrapper.alpha = 1.0;
+      wrapper.top = targetTop;
+    };
+    dropdownTweens.set(dropDown, tw);
+  }
+
+  function onDropDownClosed(dropDown:DropDown):Void
+  {
+    if (suppressDropDownFx) return;
+    final wrapper:Null<Box> = dropdownPopups.get(dropDown);
+    if (wrapper == null) return;
+
+    cancelDropDownTween(dropDown);
+
+    // HaxeUI 收起时已经把弹层从 Screen 移除；这里临时挂回去做一段淡出，再真正移除。
+    try
+    {
+      final roots:Array<Component> = @:privateAccess haxe.ui.core.Screen.instance.rootComponents;
+      if (roots != null && roots.indexOf(wrapper) == -1)
+      {
+        haxe.ui.core.Screen.instance.addComponent(wrapper);
+      }
+    }
+    catch (e:Dynamic) {}
+
+    // 消失过程中不再接收点击，避免淡出的残影被误触。
+    wrapper.customStyle.pointerEvents = 'none';
+
+    final targetTop:Float = dropdownTargetTops.get(dropDown) ?? (wrapper.top != null ? wrapper.top : 0.0);
+    final offset:Float = mobileLayout ? 20 : 8;
+    wrapper.alpha = 1.0;
+    wrapper.top = targetTop;
+
+    var tw:Null<FlxTween> = null;
+    tw = FlxTween.num(0.0, 1.0, 0.16, {ease: FlxEase.quadIn}, function(t:Float)
+    {
+      if (wrapper == null) return;
+      wrapper.alpha = 1 - t;
+      wrapper.top = targetTop + offset * t;
+    });
+    tw.onComplete = function(_:FlxTween)
+    {
+      if (dropdownTweens.get(dropDown) == tw) dropdownTweens.remove(dropDown);
+      if (dropdownPopups.get(dropDown) == wrapper) dropdownPopups.remove(dropDown);
+      dropdownTargetTops.remove(dropDown);
+      removePopupFromScreen(wrapper);
+      wrapper.alpha = 1.0;
+    };
+    dropdownTweens.set(dropDown, tw);
+  }
+
+  function cancelDropDownTween(dropDown:DropDown):Void
+  {
+    final tw:Null<FlxTween> = dropdownTweens.get(dropDown);
+    if (tw != null)
+    {
+      if (tw.active) tw.cancel();
+      dropdownTweens.remove(dropDown);
+    }
+  }
+
+  function removePopupFromScreen(wrapper:Box):Void
+  {
+    if (wrapper == null) return;
+    try
+    {
+      final roots:Array<Component> = @:privateAccess haxe.ui.core.Screen.instance.rootComponents;
+      if (roots != null && roots.indexOf(wrapper) != -1)
+      {
+        haxe.ui.core.Screen.instance.removeComponent(wrapper, false);
+      }
+    }
+    catch (e:Dynamic) {}
+  }
+
+  function cancelDropDownFx():Void
+  {
+    for (dd => tw in dropdownTweens)
+    {
+      if (tw != null && tw.active) tw.cancel();
+    }
+    dropdownTweens = new Map();
+
+    for (dd => popup in dropdownPopups)
+    {
+      if (popup != null) removePopupFromScreen(popup);
+    }
+    dropdownPopups = new Map();
+    dropdownTargetTops = new Map();
   }
 
   /**
@@ -886,6 +2068,12 @@ class OptionsState extends FlatUIState
         currentPageId = 'hitbox';
         buildHitboxPage(pageScroll);
       #end
+      case 'psychSettings':
+        currentPageId = 'psychSettings';
+        buildPsychSettingsPage(pageScroll);
+      case 'codenameSettings':
+        currentPageId = 'codenameSettings';
+        buildCodenameSettingsPage(pageScroll);
       case 'mods':
         currentPageId = 'mods';
         buildModsPage(pageScroll);
@@ -905,6 +2093,8 @@ class OptionsState extends FlatUIState
   function addPageRow(row:Component, slots:Int = 1):Void
   {
     if (pageScroll == null) return;
+    // 移动端顶部导航栏已经显示页面标题，不再占用列表行。
+    if (mobileLayout && pageTitleRows.contains(row)) return;
 
     // 搜索过滤：只对注册了搜索文本的选项行生效，标题/说明行保持可见。
     if (searchQuery.length > 0)
@@ -914,6 +2104,12 @@ class OptionsState extends FlatUIState
     }
 
     pageScroll.addRow(row, slots);
+
+    // 页面大标题/纯文字提示不参与「行选中框」，其余设置行、按钮行都可被选中框跟随。
+    if (!Std.isOfType(row, Label) && !pageTitleRows.contains(row))
+    {
+      selectableRows.push(row);
+    }
   }
 
   /**
@@ -935,7 +2131,43 @@ class OptionsState extends FlatUIState
    */
   function switchOutTo(next:Void->FlxState):Void
   {
+    // 移动端设置页是竖屏：先切回横屏并等 FlxG 逻辑画布恢复，再创建目标界面，
+    // 否则目标界面会按竖屏尺寸布局，旋转后在横屏里错位。
+    if (mobileLayout && funkin.mobile.util.MobileOrientation.isLogicalPortrait())
+    {
+      if (mobileLeavingTo != null || mobilePendingAction != null) return;
+      mobileLeavingTo = next;
+      beginMobileLeaveWait();
+      return;
+    }
     FlatWipe.leaveTo(next, EXIT_COVER_DURATION);
+  }
+
+  /** 在竖屏设置页里触发需要切到横屏界面的操作（例如进入源码主菜单）时，先恢复横屏再执行。 */
+  function runAfterLandscape(action:Void->Void):Void
+  {
+    if (mobileLayout && funkin.mobile.util.MobileOrientation.isLogicalPortrait())
+    {
+      if (mobileLeavingTo != null || mobilePendingAction != null) return;
+      mobilePendingAction = action;
+      beginMobileLeaveWait();
+      return;
+    }
+    if (action != null) action();
+  }
+
+  function beginMobileLeaveWait():Void
+  {
+    mobileLeaveElapsed = 0;
+    funkin.mobile.util.MobileOrientation.setPortrait(false);
+    if (mobileWaitText == null)
+    {
+      mobileWaitText = new FlxText(0, 0, FlxG.width, '正在恢复横屏…', 28);
+      mobileWaitText.setFormat(Paths.UI_FONT_PATH, 28, 0xFFFFFFFF, CENTER, FlxColor.TRANSPARENT);
+      mobileWaitText.screenCenter();
+      mobileWaitText.scrollFactor.set();
+      add(mobileWaitText);
+    }
   }
 
   function exitToMainMenu():Void
@@ -952,6 +2184,7 @@ class OptionsState extends FlatUIState
     // 新版侧栏底色是半透明的，再乘一次 0.6 会把文字一起洗淡。
     legacyModOptionsActive = true;
     root.hidden = true;
+    hideSelectionVisuals();
 
     legacyModOptionsBackdrop = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
     legacyModOptionsBackdrop.zIndex = -50;
@@ -1090,6 +2323,15 @@ class OptionsState extends FlatUIState
     var id:String = 'modpage:$pageName';
     if (sidebarButtons.exists(id)) return;
 
+    if (mobileLayout)
+    {
+      mobileCategories.push({id: id, label: pageName, section: '模组自定义'});
+      sidebarButtons.set(id, makeSidebarItem(pageName));
+      if (currentPageId == 'root') showPage('root');
+      trace('[OptionsState] Registered mod options page "$pageName"');
+      return;
+    }
+
     var item:FlatNavItem = makeSidebarItem(pageName);
     item.onClick = function(_:MouseEvent)
     {
@@ -1197,9 +2439,9 @@ class OptionsState extends FlatUIState
 
   function makeHintLabel(text:String):Label
   {
-    var label:Label = FlatUI.caption(text, 14, UI_TEXT_DIM);
+    var label:Label = FlatUI.caption(text, mobileLayout ? 36 : 14, UI_TEXT_DIM);
     label.percentWidth = 100;
-    label.paddingLeft = 8;
+    label.paddingLeft = mobileLayout ? 24 : 8;
     return label;
   }
 
@@ -1238,6 +2480,7 @@ class OptionsState extends FlatUIState
 
     var line:Box = makePngDivider();
     box.addComponent(line);
+    pageTitleRows.push(box);
     return box;
   }
 
@@ -1249,6 +2492,69 @@ class OptionsState extends FlatUIState
    */
   function makeRow(name:String, desc:String, control:Component):Component
   {
+    if (mobileLayout)
+    {
+      // iOS Settings 风格行：左侧标题，右侧开关 / 数值 / 箭头控件，整行一块圆角分组卡片。
+      final isSwitch:Bool = Std.isOfType(control, FlatSwitch);
+      control.verticalAlign = 'center';
+      if (!isSwitch) control.percentWidth = 100;
+
+      var card:Box = new Box();
+      card.percentWidth = 100;
+      card.paddingLeft = 30;
+      card.paddingRight = 26;
+      card.paddingTop = 0;
+      card.paddingBottom = 0;
+      applyFont(card);
+      card.customStyle.backgroundColor = FlatUI.isDark ? 0x1C1C1E : 0xFFFFFF;
+      card.customStyle.backgroundOpacity = 1.0;
+      card.customStyle.borderRadius = MOBILE_ROW_RADIUS;
+      card.customStyle.borderSize = 0;
+
+      var line:HBox = new HBox();
+      line.percentWidth = 100;
+      line.percentHeight = 100;
+      line.verticalAlign = 'center';
+      line.horizontalSpacing = 18;
+      applyFont(line);
+      card.addComponent(line);
+
+      var nameLabel:Label = FlatUI.caption(name, 46, FlatUI.TEXT);
+      if (isSwitch)
+      {
+        nameLabel.percentWidth = 64;
+      }
+      else
+      {
+        nameLabel.percentWidth = 50;
+      }
+      nameLabel.verticalAlign = 'center';
+      applyFont(nameLabel);
+      line.addComponent(nameLabel);
+
+      var host:HBox = new HBox();
+      if (isSwitch)
+      {
+        host.percentWidth = 36;
+        host.percentHeight = 100;
+        host.verticalAlign = 'center';
+        applyFont(host);
+        host.addComponent(FlatUI.stretch());
+      }
+      else
+      {
+        host.percentWidth = 50;
+        host.percentHeight = 100;
+        host.verticalAlign = 'center';
+        applyFont(host);
+      }
+      host.addComponent(control);
+      line.addComponent(host);
+
+      rowSearchEntries.push({view: card, text: name + ' ' + desc});
+      return card;
+    }
+
     // source-nf 风格行：黑色 0.35 半透明圆角卡，上方小字（说明摘要）+ 分割线 + 主名称，
     // 右侧 36% 放控件；完整说明仍走底栏提示。
     if (!Std.isOfType(control, FlatSwitch))
@@ -1316,7 +2622,7 @@ class OptionsState extends FlatUIState
   function addBoolRow(page:Component, name:String, desc:String, getter:Void->Bool, setter:Bool->Void):Void
   {
     final initial:Bool = getter();
-    var toggle:FlatSwitch = new FlatSwitch(initial);
+    var toggle:FlatSwitch = new FlatSwitch(initial, mobileLayout ? 2.5 : 1);
     toggle.onToggled = function()
     {
       setter(toggle.selected);
@@ -1333,9 +2639,9 @@ class OptionsState extends FlatUIState
   {
     var button:Button = new Button();
     button.text = symbol;
-    button.width = 28;
-    button.height = 28;
-    button.fontSize = 18;
+    button.width = mobileLayout ? 84 : 28;
+    button.height = mobileLayout ? 84 : 28;
+    button.fontSize = mobileLayout ? 46 : 18;
     button.color = 0xFFFFFF;
     button.horizontalAlign = 'center';
     button.verticalAlign = 'center';
@@ -1358,9 +2664,9 @@ class OptionsState extends FlatUIState
     applyFont(row);
 
     var valueLabel:Label = new Label();
-    valueLabel.width = 56;
+    valueLabel.width = mobileLayout ? 150 : 56;
     valueLabel.text = '${getter()}%';
-    valueLabel.fontSize = 18;
+    valueLabel.fontSize = mobileLayout ? 42 : 18;
     valueLabel.color = UI_TEXT_BODY;
     valueLabel.verticalAlign = 'center';
     applyFont(valueLabel);
@@ -1371,9 +2677,10 @@ class OptionsState extends FlatUIState
     slider.max = 100;
     slider.step = 1;
     slider.pos = getter();
-    slider.height = 28;
+    slider.height = mobileLayout ? 76 : 28;
     slider.verticalAlign = 'center';
     applyFont(slider);
+    styleFlatSlider(slider);
 
     function applyValue(v:Int):Void
     {
@@ -1412,9 +2719,9 @@ class OptionsState extends FlatUIState
     applyFont(row);
 
     var valueLabel:Label = new Label();
-    valueLabel.width = 56;
+    valueLabel.width = mobileLayout ? 150 : 56;
     valueLabel.text = '${FlxMath.roundDecimal(getter(), precision)}';
-    valueLabel.fontSize = 18;
+    valueLabel.fontSize = mobileLayout ? 42 : 18;
     valueLabel.color = UI_TEXT_BODY;
     valueLabel.verticalAlign = 'center';
     applyFont(valueLabel);
@@ -1425,9 +2732,10 @@ class OptionsState extends FlatUIState
     slider.max = max;
     slider.step = step;
     slider.pos = getter();
-    slider.height = 28;
+    slider.height = mobileLayout ? 76 : 28;
     slider.verticalAlign = 'center';
     applyFont(slider);
+    styleFlatSlider(slider);
 
     function applyValue(v:Float):Void
     {
@@ -1464,6 +2772,11 @@ class OptionsState extends FlatUIState
     var dropDown:DropDown = new DropDown();
     applyFont(dropDown);
 
+    final itemHeight:Float = mobileLayout ? 88 : ENUM_ITEM_HEIGHT;
+    final itemFontSize:Int = mobileLayout ? 40 : ENUM_FONT_SIZE;
+    final ddWidth:Float = mobileLayout ? 460 : ENUM_DROPDOWN_WIDTH;
+    final ddHeight:Float = mobileLayout ? 92 : ENUM_DROPDOWN_HEIGHT;
+
     // 弹出列表里的每一项都是 itemRenderer 模板的克隆（ListView 走 `Box` 的
     // `itemRenderer.cloneComponent()`，克隆会原样带走 customStyle），所以把字体直接
     // 烤进模板是弹层中文最可靠的来源 —— 不依赖 FlatUI.initStyles() 那条全局 CSS 兜底。
@@ -1471,13 +2784,17 @@ class OptionsState extends FlatUIState
     var renderer:ItemRenderer = new BasicItemRenderer();
     applyFont(renderer);
     // 弹层每一项的行高：默认 28 在 1080p 下挤成一团，字也小。定成 36 + 16px 字号，
-    // 拇指点得中、中文也读得清（列表高度足够时一屏能放 9 项）。
-    renderer.height = ENUM_ITEM_HEIGHT;
+    // 拇指点得中、中文也读得清（列表高度足够时一屏能放 9 项）。移动端竖屏再放大一档。
+    renderer.height = itemHeight;
+    renderer.paddingLeft = mobileLayout ? 30 : 12;
+    renderer.paddingRight = mobileLayout ? 30 : 12;
     var rendererLabel:Null<Label> = renderer.findComponent(null, Label, true);
     if (rendererLabel != null)
     {
       applyFont(rendererLabel);
-      rendererLabel.fontSize = ENUM_FONT_SIZE;
+      rendererLabel.fontSize = itemFontSize;
+      rendererLabel.color = FlatUI.TEXT;
+      rendererLabel.verticalAlign = 'center';
     }
     dropDown.itemRenderer = renderer;
 
@@ -1488,14 +2805,32 @@ class OptionsState extends FlatUIState
     dropDown.selectedIndex = currentIndex;
 
     // 控件本体：默认宽度是「内容和内边距」，三个字以上就被截断，下拉箭头也贴着字。
-    // 这里定宽 248 / 高 40，并把字号提到 16 —— 与行高 52 的设置行垂直居中对齐。
-    dropDown.width = ENUM_DROPDOWN_WIDTH;
-    dropDown.height = ENUM_DROPDOWN_HEIGHT;
-    dropDown.customStyle.fontSize = ENUM_FONT_SIZE;
+    // 这里按桌面 / 移动端分别定宽高，保证一行内垂直居中。
+    dropDown.width = ddWidth;
+    dropDown.height = ddHeight;
+    dropDown.customStyle.fontSize = itemFontSize;
+    // 扁平化外观：与设置行一致的圆角底色 + 自绘 accent 色箭头（替换主题自带的小排序箭头）。
+    final controlBg:Int = FlatUI.isDark ? 0x2C2C2E : 0xE9E9EB;
+    dropDown.customStyle.backgroundColor = controlBg;
+    dropDown.customStyle.backgroundColorEnd = controlBg;
+    dropDown.customStyle.backgroundOpacity = 1.0;
+    dropDown.customStyle.borderSize = 0;
+    dropDown.customStyle.borderRadius = mobileLayout ? 18 : 8;
+    dropDown.color = FlatUI.TEXT;
+    dropDown.paddingLeft = mobileLayout ? 24 : 12;
+    dropDown.paddingRight = mobileLayout ? 46 : 32;
+    dropDown.customStyle.iconPosition = 'far-right';
+    final arrowFrame:Null<flixel.graphics.frames.FlxFrame> = FlatUI.chevronIcon(FlatUI.ACCENT, mobileLayout ? 30 : 18, mobileLayout ? 3.0 : 2.0);
+    if (arrowFrame != null)
+    {
+      dropDown.customStyle.icon = arrowFrame;
+      dropDown.icon = arrowFrame;
+    }
     // 弹出列表：比控件更宽一点（长选项名不至于被截），高度按「一屏 9 项」给。
-    dropDown.dropdownWidth = ENUM_DROPDOWN_WIDTH + 32;
-    dropDown.dropdownHeight = ENUM_ITEM_HEIGHT * 9;
+    dropDown.dropdownWidth = ddWidth + 32;
+    dropDown.dropdownHeight = itemHeight * 9;
     dropDown.dropdownSize = 9;
+    setupDropDownFx(dropDown, itemHeight, itemFontSize);
 
     // 记住「上一次真正生效的下标」，用来吃掉**同值事件**。
     // HaxeUI 的后端在控件首次校验/挂载时可能补发一次 change（`selectedIndex` 是在
@@ -1525,6 +2860,31 @@ class OptionsState extends FlatUIState
   // ========================================================================
   // 偏好设置页
   // ========================================================================
+
+  /** 设置页直达源码界面的行：右侧固定一个「进入」按钮。 */
+  function addSourceInterfaceRow(labelText:String, descText:String, onClick:Void->Void):Void
+  {
+    final button:Button = makeFlatButton('进入', true);
+    button.width = mobileLayout ? 240 : 128;
+    if (mobileLayout)
+    {
+      button.height = 92;
+      button.fontSize = 36;
+    }
+    button.horizontalAlign = 'center';
+    button.verticalAlign = 'center';
+    button.onClick = function(_:MouseEvent) onClick();
+
+    final host:HBox = new HBox();
+    host.percentWidth = 100;
+    host.percentHeight = 100;
+    host.padding = 0;
+    applyFont(host);
+    host.addComponent(FlatUI.stretch());
+    host.addComponent(button);
+
+    addPageRow(makeRow(labelText, descText, host));
+  }
 
   function buildPreferencesPage(page:Component):Void
   {
@@ -1557,6 +2917,16 @@ class OptionsState extends FlatUIState
           restartGame();
         });
       });
+
+    // 源码界面直达入口：预加载后端后在当前界面上覆盖进入，按返回回到设置页。
+    addSourceInterfaceRow('进入 Psych Source 界面', '预加载并进入 Psych 源码菜单（无需重启）', function():Void
+    {
+      runAfterLandscape(function() funkin.system.PsychSourceRuntime.openSourceMenu(() -> new OptionsState()));
+    });
+    addSourceInterfaceRow('进入 Codename Source 界面', '预加载并进入 Codename 源码菜单（无需重启）', function():Void
+    {
+      runAfterLandscape(function() funkin.system.CneRuntime.openSourceMenu(() -> new OptionsState()));
+    });
 
     #if FEATURE_NAUGHTYNESS
     addBoolRow(page, L10n.t('options.ui_低俗内容_ccf212'), L10n.t('options.ui_启用后游戏将包含低俗内容_6518bd'), () -> Preferences.naughtyness, function(value:Bool):Void
@@ -2492,6 +3862,273 @@ class OptionsState extends FlatUIState
   // 直接调 `L10n.t()` 会把翻译永久定格（切语言也不变）。
   static final HITBOX_BUTTON_LABEL_KEYS:Array<String> = ['options.ui_左键_8b3630', 'options.ui_下键_060e06', 'options.ui_上键_714a2a', 'options.ui_右键_97df31'];
 
+  // ========================================================================
+  // Psych / Codename 引擎设置（复用前端设置界面，写入各自引擎的存档）
+  // ========================================================================
+  static var psychPrefsLoaded:Bool = false;
+  static var cnePrefsLoaded:Bool = false;
+
+  /** 只从存档读取字段，不触发 Psych 自己的帧率/音量/键位副作用。 */
+  function ensurePsychPrefsLoaded():Void
+  {
+    if (psychPrefsLoaded) return;
+    psychPrefsLoaded = true;
+    try
+    {
+      if (FlxG.save.data != null)
+      {
+        final data = backend.ClientPrefs.data;
+        for (key in Reflect.fields(data))
+        {
+          if (key == 'gameplaySettings') continue;
+          if (Reflect.hasField(FlxG.save.data, key)) Reflect.setField(data, key, Reflect.field(FlxG.save.data, key));
+        }
+      }
+    }
+    catch (e:Dynamic)
+    {
+      trace('[Options] 加载 Psych 设置失败: ' + Std.string(e));
+    }
+  }
+
+  function savePsychPrefs():Void
+  {
+    try
+    {
+      final data = backend.ClientPrefs.data;
+      for (key in Reflect.fields(data)) Reflect.setField(FlxG.save.data, key, Reflect.field(data, key));
+      FlxG.save.flush();
+    }
+    catch (e:Dynamic) {}
+  }
+
+  /** 读取 CNE 自己的 Options 存档，但不调用 applySettings()（避免改写前端键位/帧率）。 */
+  function ensureCodenamePrefsLoaded():Void
+  {
+    if (cnePrefsLoaded) return;
+    cnePrefsLoaded = true;
+    try
+    {
+      @:privateAccess codename.funkin.options.Options.bindSave();
+      codename.funkin.options.Options.__load();
+    }
+    catch (e:Dynamic)
+    {
+      trace('[Options] 加载 Codename 设置失败: ' + Std.string(e));
+    }
+  }
+
+  function saveCodenamePrefs():Void
+  {
+    try codename.funkin.options.Options.__flush() catch (e:Dynamic) {}
+  }
+
+  function addEngineNote(page:Component, text:String, height:Float = 46):Void
+  {
+    var note:Label = new Label();
+    note.percentWidth = 100;
+    note.fontSize = 14;
+    note.wordWrap = true;
+    note.height = height;
+    note.text = text;
+    applyFont(note);
+    addPageRow(note);
+  }
+
+  function buildPsychSettingsPage(page:Component):Void
+  {
+    ensurePsychPrefsLoaded();
+    final d = backend.ClientPrefs.data;
+    addPageRow(makePageTitle('Psych Engine 设置'));
+    addEngineNote(page, '对应 Psych Engine 原版设置，进入 Psych 源码模式时生效。');
+
+    addBoolRow(page, '下滚 (Downscroll)', '音符从上往下滚动', () -> d.downScroll, v -> { d.downScroll = v; savePsychPrefs(); });
+    addBoolRow(page, '中置滚动条', '四轨向左偏移并显示中间滚动条', () -> d.middleScroll, v -> { d.middleScroll = v; savePsychPrefs(); });
+    addBoolRow(page, '显示对手轨道', '显示对手一侧的箭头', () -> d.opponentStrums, v -> { d.opponentStrums = v; savePsychPrefs(); });
+    addBoolRow(page, '显示 FPS', '在右上角显示帧率', () -> d.showFPS, v -> { d.showFPS = v; savePsychPrefs(); });
+    addBoolRow(page, '闪屏', '允许闪烁 / 闪光效果', () -> d.flashing, v -> { d.flashing = v; savePsychPrefs(); });
+    addBoolRow(page, '自动暂停', '切出游戏时自动暂停', () -> d.autoPause, v -> { d.autoPause = v; savePsychPrefs(); });
+    addBoolRow(page, '抗锯齿', '开启图形抗锯齿', () -> d.antialiasing, v -> { d.antialiasing = v; savePsychPrefs(); });
+    addBoolRow(page, '镜头缩放', '随节拍缩放镜头', () -> d.camZooms, v -> { d.camZooms = v; savePsychPrefs(); });
+    addBoolRow(page, '隐藏 HUD', '隐藏血条与分数等界面', () -> d.hideHud, v -> { d.hideHud = v; savePsychPrefs(); });
+    addBoolRow(page, '幽灵点击 (Ghost Tapping)', '空按不扣血', () -> d.ghostTapping, v -> { d.ghostTapping = v; savePsychPrefs(); });
+    addBoolRow(page, '分数缩放动画', '命中时分数数字弹跳', () -> d.scoreZoom, v -> { d.scoreZoom = v; savePsychPrefs(); });
+    addBoolRow(page, '禁用快速重置', '禁止按 R 直接重开', () -> d.noReset, v -> { d.noReset = v; savePsychPrefs(); });
+    addBoolRow(page, '低质量模式', '降低画面质量提升帧率', () -> d.lowQuality, v -> { d.lowQuality = v; savePsychPrefs(); });
+    addBoolRow(page, '着色器', '启用歌曲 / 舞台着色器', () -> d.shaders, v -> { d.shaders = v; savePsychPrefs(); });
+    addBoolRow(page, '加载画面', '进歌前显示加载画面', () -> d.loadingScreen, v -> { d.loadingScreen = v; savePsychPrefs(); });
+    addBoolRow(page, 'Discord 状态', 'Discord Rich Presence', () -> d.discordRPC, v -> { d.discordRPC = v; savePsychPrefs(); });
+
+    addNumberRow(page, '判定偏移 (ms)', '正值让判定整体延后', -200, 200, 1, 0, () -> d.noteOffset * 1.0, v ->
+    {
+      d.noteOffset = Std.int(v);
+      savePsychPrefs();
+    });
+
+    addPercentRow(page, '血条透明度', '', () -> Std.int(d.healthBarAlpha * 100), v ->
+    {
+      d.healthBarAlpha = v / 100;
+      savePsychPrefs();
+    });
+    addPercentRow(page, '按键音音量', '', () -> Std.int(d.hitsoundVolume * 100), v ->
+    {
+      d.hitsoundVolume = v / 100;
+      savePsychPrefs();
+    });
+    addPercentRow(page, '音符溅射透明度', '', () -> Std.int(d.splashAlpha * 100), v ->
+    {
+      d.splashAlpha = v / 100;
+      savePsychPrefs();
+    });
+
+    final barOptions:Array<{label:String, value:Dynamic}> = [
+      {label: '剩余时间', value: 'Time Left'},
+      {label: '已用时间', value: 'Time Elapsed'},
+      {label: '歌曲名称', value: 'Song Name'}
+    ];
+    var barIndex:Int = 0;
+    for (i in 0...barOptions.length)
+      if (barOptions[i].value == d.timeBarType) barIndex = i;
+    addEnumRow(page, '时间条样式', '', barOptions, barIndex, v ->
+    {
+      d.timeBarType = Std.string(v);
+      savePsychPrefs();
+    });
+
+    addNumberRow(page, '帧率上限', 'Psych 模式下的目标帧率', 30, 240, 10, 0, () -> d.framerate * 1.0, v ->
+    {
+      d.framerate = Std.int(v);
+      savePsychPrefs();
+    });
+  }
+
+  function buildCodenameSettingsPage(page:Component):Void
+  {
+    ensureCodenamePrefsLoaded();
+    final o = codename.funkin.options.Options;
+    addPageRow(makePageTitle('Codename Engine 设置'));
+    addEngineNote(page, '对应 Codename Engine 原版设置，进入 Codename 源码模式时生效。');
+
+    addBoolRow(page, '下滚 (Downscroll)', '音符从上往下滚动', () -> o.downscroll, v -> { o.downscroll = v; saveCodenamePrefs(); });
+    addBoolRow(page, '幽灵点击 (Ghost Tapping)', '空按不扣血', () -> o.ghostTapping, v -> { o.ghostTapping = v; saveCodenamePrefs(); });
+    addBoolRow(page, '节拍镜头缩放', '随节拍缩放镜头', () -> o.camZoomOnBeat, v -> { o.camZoomOnBeat = v; saveCodenamePrefs(); });
+    addBoolRow(page, '菜单闪烁', '允许菜单闪烁效果', () -> o.flashingMenu, v -> { o.flashingMenu = v; saveCodenamePrefs(); });
+    addBoolRow(page, '显示 FPS', '显示帧率计数器', () -> o.fpsCounter, v -> { o.fpsCounter = v; saveCodenamePrefs(); });
+    addBoolRow(page, '自动暂停', '切出游戏时自动暂停', () -> o.autoPause, v -> { o.autoPause = v; saveCodenamePrefs(); });
+    addBoolRow(page, '抗锯齿', '开启图形抗锯齿', () -> o.antialiasing, v -> { o.antialiasing = v; saveCodenamePrefs(); });
+    addBoolRow(page, '彩色血条', '血条按角色染色', () -> o.colorHealthBar, v -> { o.colorHealthBar = v; saveCodenamePrefs(); });
+    addBoolRow(page, '游戏内着色器', '启用在游戏内着色器', () -> o.gameplayShaders, v -> { o.gameplayShaders = v; saveCodenamePrefs(); });
+    addBoolRow(page, '低内存模式', '释放更多缓存资源', () -> o.lowMemoryMode, v -> { o.lowMemoryMode = v; saveCodenamePrefs(); });
+    addBoolRow(page, '音符溅射', '命中时显示溅射特效', () -> o.splashesEnabled, v -> { o.splashesEnabled = v; saveCodenamePrefs(); });
+    addBoolRow(page, '跳过启动视频', '进入 Codename 时跳过开场视频', () -> o.skipTitleVideo, v -> { o.skipTitleVideo = v; saveCodenamePrefs(); });
+    addBoolRow(page, '鼠标特效', '指针拖尾与点击特效', () -> o.mouseEffects, v -> { o.mouseEffects = v; saveCodenamePrefs(); });
+    addBoolRow(page, '流式音乐', '音乐以流方式播放（省内存）', () -> o.streamedMusic, v -> { o.streamedMusic = v; saveCodenamePrefs(); });
+    addBoolRow(page, '流式人声', '人声以流方式播放（省内存）', () -> o.streamedVocals, v -> { o.streamedVocals = v; saveCodenamePrefs(); });
+    addBoolRow(page, '配置警告', '使用异常配置时弹出提示', () -> o.allowConfigWarning, v -> { o.allowConfigWarning = v; saveCodenamePrefs(); });
+
+    addNumberRow(page, '歌曲偏移 (ms)', '正值让判定整体延后', -200, 200, 1, 0, () -> o.songOffset, v ->
+    {
+      o.songOffset = v;
+      saveCodenamePrefs();
+    });
+    addPercentRow(page, '音乐音量', '', () -> Std.int(o.volumeMusic * 100), v ->
+    {
+      o.volumeMusic = v / 100;
+      saveCodenamePrefs();
+    });
+    addPercentRow(page, '音效音量', '', () -> Std.int(o.volumeSFX * 100), v ->
+    {
+      o.volumeSFX = v / 100;
+      saveCodenamePrefs();
+    });
+
+    final qualityOptions:Array<{label:String, value:Dynamic}> = [
+      {label: '低（关闭抗锯齿/着色器）', value: 0},
+      {label: '正常', value: 1}
+    ];
+    addEnumRow(page, '画质', '', qualityOptions, o.quality == 0 ? 0 : 1, v ->
+    {
+      o.quality = Std.int(v);
+      saveCodenamePrefs();
+    });
+
+    final frameOptions:Array<{label:String, value:Dynamic}> = [];
+    for (fps in [30, 60, 90, 120, 144, 240])
+      frameOptions.push({label: '$fps FPS', value: fps});
+    var frameIndex:Int = 1;
+    for (i in 0...frameOptions.length)
+      if (frameOptions[i].value == o.framerate) frameIndex = i;
+    addEnumRow(page, '帧率上限', '', frameOptions, frameIndex, v ->
+    {
+      o.framerate = Std.int(v);
+      saveCodenamePrefs();
+    });
+
+    #if TOUCH_CONTROLS
+    addPageRow(makePageTitle('虚拟控件 (Novaflare)'));
+    addPercentRow(page, '虚拟按键透明度', '', () -> Std.int(o.touchPadAlpha * 100), v ->
+    {
+      o.touchPadAlpha = v / 100;
+      saveCodenamePrefs();
+    });
+    addBoolRow(page, '经典按键贴图', '使用旧版 virtualpad 贴图', () -> o.oldPadTexture, v ->
+    {
+      o.oldPadTexture = v;
+      saveCodenamePrefs();
+    });
+    addPercentRow(page, '判定区透明度', '', () -> Std.int(o.hitboxAlpha * 100), v ->
+    {
+      o.hitboxAlpha = v / 100;
+      saveCodenamePrefs();
+    });
+    addBoolRow(page, '判定区在顶部', '开启时旁路判定区移到上四分之一', () -> o.hitboxPos, v ->
+    {
+      o.hitboxPos = v;
+      saveCodenamePrefs();
+    });
+    final hitboxTypeOptions:Array<{label:String, value:Dynamic}> = [
+      {label: '渐变', value: 'gradient'},
+      {label: '无渐变', value: 'noGradient'},
+      {label: '旧版无渐变', value: 'noGradientOld'},
+      {label: '隐藏', value: 'hidden'}
+    ];
+    var hitboxTypeIndex:Int = 0;
+    for (i in 0...hitboxTypeOptions.length)
+      if (hitboxTypeOptions[i].value == o.hitboxType) hitboxTypeIndex = i;
+    addEnumRow(page, '判定区样式', '', hitboxTypeOptions, hitboxTypeIndex, v ->
+    {
+      o.hitboxType = Std.string(v);
+      saveCodenamePrefs();
+    });
+    final extraOptions:Array<{label:String, value:Dynamic}> = [
+      {label: '无', value: 'NONE'},
+      {label: '单个', value: 'SINGLE'},
+      {label: '两个', value: 'DOUBLE'}
+    ];
+    var extraIndex:Int = 0;
+    for (i in 0...extraOptions.length)
+      if (extraOptions[i].value == o.extraHints) extraIndex = i;
+    addEnumRow(page, '额外按键', '', extraOptions, extraIndex, v ->
+    {
+      o.extraHints = Std.string(v);
+      saveCodenamePrefs();
+    });
+    #end
+
+    #if mobile
+    addBoolRow(page, '自动息屏', '允许设备按系统策略休眠屏幕', () -> o.screenTimeOut, v ->
+    {
+      o.screenTimeOut = v;
+      saveCodenamePrefs();
+    });
+    addBoolRow(page, '着色器自动转换', '自动为当前 GLES 转换桌面着色器', () -> o.autoShaderConversion, v ->
+    {
+      o.autoShaderConversion = v;
+      saveCodenamePrefs();
+    });
+    #end
+  }
+
   function buildHitboxPage(page:Component):Void
   {
     addPageRow(makePageTitle(L10n.t('options.ui_触屏按键_16441c')));
@@ -2840,6 +4477,7 @@ class OptionsState extends FlatUIState
     slider.height = 24;
     slider.verticalAlign = 'center';
     applyFont(slider);
+    styleFlatSlider(slider);
     slider.onChange = function(_:UIEvent)
     {
       var value:Float = Math.round(slider.pos);
@@ -3140,7 +4778,7 @@ class OptionsState extends FlatUIState
    */
   function makeBoolSetting(folder:String, saveTag:String, initial:Bool):FlatSwitch
   {
-    var toggle:FlatSwitch = new FlatSwitch(initial);
+    var toggle:FlatSwitch = new FlatSwitch(initial, mobileLayout ? 2.5 : 1);
     toggle.onToggled = function()
     {
       saveModSettingValue(folder, saveTag, toggle.selected);
@@ -3156,7 +4794,7 @@ class OptionsState extends FlatUIState
   {
     var label:Label = new Label();
     label.text = (current == null ? L10n.t('options.ui_未设置_19e218') : Std.string(current)) + L10n.t('options.ui_只读_543be2');
-    label.fontSize = 14;
+    label.fontSize = mobileLayout ? 34 : 14;
     applyFont(label);
     return label;
   }
@@ -3214,46 +4852,56 @@ class OptionsState extends FlatUIState
     applyFont(overlay);
 
     var dialog:Box = new Box();
-    dialog.width = 760;
-    dialog.padding = 24;
+    dialog.width = mobileLayout ? Math.round(FlxG.width * 0.84) : 760;
+    dialog.padding = mobileLayout ? 40 : 24;
     dialog.styleString = 'background-color: #1b1b1f; horizontal-alignment: center;';
+    if (mobileLayout) dialog.customStyle.borderRadius = 28;
     applyFont(dialog);
     overlay.addComponent(dialog);
 
     var textLabel:Label = new Label();
     textLabel.text = text;
     textLabel.percentWidth = 100;
-    textLabel.fontSize = 22;
+    textLabel.fontSize = mobileLayout ? 44 : 22;
     applyFont(textLabel);
     dialog.addComponent(textLabel);
 
     var buttons:HBox = new HBox();
     buttons.percentWidth = 100;
-    buttons.paddingTop = 16;
+    buttons.paddingTop = mobileLayout ? 36 : 16;
+    buttons.horizontalSpacing = mobileLayout ? 24 : 0;
     applyFont(buttons);
     dialog.addComponent(buttons);
 
     var yesBtn:Button = new Button();
     yesBtn.text = confirmText;
-    yesBtn.width = 200;
+    yesBtn.width = mobileLayout ? 340 : 200;
+    yesBtn.height = mobileLayout ? 104 : 32;
+    yesBtn.fontSize = mobileLayout ? 40 : 16;
     yesBtn.horizontalAlign = 'center';
+    yesBtn.verticalAlign = 'center';
     applyFont(yesBtn);
     yesBtn.onClick = function(_:MouseEvent)
     {
       closeConfirm();
       onConfirm();
     };
+    attachPressFx(yesBtn);
     buttons.addComponent(yesBtn);
 
     var noBtn:Button = new Button();
     noBtn.text = L10n.t('options.ui_取消_625fb2');
-    noBtn.width = 200;
+    noBtn.width = mobileLayout ? 340 : 200;
+    noBtn.height = mobileLayout ? 104 : 32;
+    noBtn.fontSize = mobileLayout ? 40 : 16;
     noBtn.horizontalAlign = 'center';
+    noBtn.verticalAlign = 'center';
     applyFont(noBtn);
     noBtn.onClick = function(_:MouseEvent)
     {
       closeConfirm();
     };
+    attachPressFx(noBtn);
     buttons.addComponent(noBtn);
 
     confirmOverlay = overlay;
@@ -3340,11 +4988,305 @@ class OptionsState extends FlatUIState
     if (pageScroll != null) pageScroll.handleInput(pointerX, pointerY, 0);
   }
 
+  // ---- 背景视差 / 滑动选中框（仿 source-nf）----
+
+  /** menuBG 按 1.05 倍等比铺满（给指针视差留余量），与 source-nf `MoveSprite.updateSize` 一致。 */
+  function layoutOptionsBackground():Void
+  {
+    if (optionsBG == null) return;
+    // 旧版本用纯色 makeGraphic 兜底过，没有 frameWidth；这种背景不需要视差排布。
+    if (optionsBG.graphic == null) return;
+    final frameW:Float = optionsBG.frameWidth;
+    final frameH:Float = optionsBG.frameHeight;
+    if (!(frameW > 0) || !(frameH > 0)) return;
+
+    final coverScale:Float = Math.max((FlxG.width * 1.05) / frameW, (FlxG.height * 1.05) / frameH);
+    optionsBG.setGraphicSize(Std.int(frameW * coverScale), Std.int(frameH * coverScale));
+    optionsBG.updateHitbox();
+    optionsBGWidth = optionsBG.width;
+    optionsBGHeight = optionsBG.height;
+    optionsBG.x = (FlxG.width - optionsBGWidth) * 0.5;
+    optionsBG.y = (FlxG.height - optionsBGHeight) * 0.5;
+  }
+
+  function updateOptionsBackground(elapsed:Float):Void
+  {
+    if (optionsBG == null || !(optionsBGWidth > 0) || !(optionsBGHeight > 0)) return;
+
+    final pointerX:Float = funkin.util.PointerUtil.x();
+    final pointerY:Float = funkin.util.PointerUtil.y();
+    final centerX:Float = FlxG.width * 0.5;
+    final centerY:Float = FlxG.height * 0.5;
+    final rangeX:Float = Math.max(0, (optionsBGWidth - FlxG.width) * 0.5);
+    final rangeY:Float = Math.max(0, (optionsBGHeight - FlxG.height) * 0.5);
+    final targetX:Float = FlxMath.bound((pointerX - centerX) / centerX, -0.99, 0.99) * rangeX;
+    final targetY:Float = FlxMath.bound((pointerY - centerY) / centerY, -0.99, 0.99) * rangeY;
+
+    // 与 source-nf `MoveSprite` 同一套指数缓动：非线性、和帧率无关。
+    final factor:Float = Math.exp(-Math.max(0, elapsed) * 15.0);
+    if (Math.abs(optionsBGOffsetX - targetX) > 0.25) optionsBGOffsetX = FlxMath.lerp(targetX, optionsBGOffsetX, factor);
+    else optionsBGOffsetX = targetX;
+    if (Math.abs(optionsBGOffsetY - targetY) > 0.25) optionsBGOffsetY = FlxMath.lerp(targetY, optionsBGOffsetY, factor);
+    else optionsBGOffsetY = targetY;
+
+    optionsBG.x = (FlxG.width - optionsBGWidth) * 0.5 + optionsBGOffsetX;
+    optionsBG.y = (FlxG.height - optionsBGHeight) * 0.5 + optionsBGOffsetY;
+  }
+
+  function hideSelectionVisuals():Void
+  {
+    if (navSelectionBg != null) navSelectionBg.visible = false;
+    if (navSelectionBar != null) navSelectionBar.visible = false;
+    if (rowSelectionFrame != null) rowSelectionFrame.visible = false;
+  }
+
+  /** 组件自身和所有祖先都可见才算在屏幕上（FlatScroll 用 visible 裁掉视口外的行）。 */
+  function isComponentShown(component:Component):Bool
+  {
+    var cur:Null<Component> = component;
+    var guard:Int = 0;
+    while (cur != null && guard < 32)
+    {
+      if (!cur.visible || cur.hidden) return false;
+      cur = cur.parentComponent;
+      guard++;
+    }
+    return cur == null;
+  }
+
+  /** 侧栏选中底 + 蓝色竖条：从旧分类非线性滑到新分类，随侧栏滚动 / 拖拽一起跟住。 */
+  function updateSidebarSelection(elapsed:Float):Void
+  {
+    if (mobileLayout || navSelectionBg == null) return;
+    if (legacyModOptionsActive || confirmOverlay != null || root == null || root.hidden)
+    {
+      navSelectionBg.visible = false;
+      if (navSelectionBar != null) navSelectionBar.visible = false;
+      return;
+    }
+
+    final item:Null<FlatNavItem> = selectedSidebarItem;
+    if (item == null || !isComponentShown(item) || item.width < 2 || item.height < 2 || sidebarScroll == null || !sidebarScroll.visible)
+    {
+      navSelectionBg.visible = false;
+      if (navSelectionBar != null) navSelectionBar.visible = false;
+      navSelectionInited = false;
+      return;
+    }
+
+    final targetX:Float = item.screenLeft;
+    final targetY:Float = item.screenTop;
+    final w:Int = Std.int(Math.ceil(item.width));
+    final h:Int = Std.int(Math.ceil(item.height));
+    if (navSelectionW != w || navSelectionH != h)
+    {
+      navSelectionW = w;
+      navSelectionH = h;
+      // 直接在目标尺寸上画圆角矩形：旧实现把 32×32 贴图 setGraphicSize 后还把 origin 清成 0，
+      // updateHitbox 留下的负 offset 会让选中框整体偏移，圆角也被横向拉扁。
+      navSelectionBg.makeGraphic(w, h, FlxColor.TRANSPARENT);
+      FlxSpriteUtil.drawRoundRect(navSelectionBg, 0, 0, w, h, 8, 8, 0x1EFEFEFE);
+      navSelectionBg.origin.set(0, 0);
+      navSelectionBg.offset.set(0, 0);
+    }
+
+    if (!navSelectionInited)
+    {
+      navSelectionX = targetX;
+      navSelectionY = targetY;
+      navSelectionInited = true;
+    }
+    else
+    {
+      final k:Float = 1 - Math.exp(-Math.max(0, elapsed) * 16.0);
+      navSelectionX += (targetX - navSelectionX) * k;
+      navSelectionY += (targetY - navSelectionY) * k;
+    }
+
+    navSelectionBg.x = Math.round(navSelectionX);
+    navSelectionBg.y = Math.round(navSelectionY);
+    navSelectionBg.visible = true;
+
+    // 蓝色竖条和选中底共用 `navSelectionX/Y`，所以切项时一起做同一段非线性滑动，
+    // 不会出现「底滑过去了、竖条还留在旧项」的割裂感。
+    if (navSelectionBar != null)
+    {
+      final barW:Int = 4;
+      final barH:Int = Math.round(item.height * 0.55);
+      if (Math.round(navSelectionBar.width) != barW || Math.round(navSelectionBar.height) != barH)
+      {
+        navSelectionBar.makeGraphic(barW, barH, FlxColor.TRANSPARENT);
+        FlxSpriteUtil.drawRoundRect(navSelectionBar, 0, 0, barW, barH, barW, barW, 0xFF000000 | FlatUI.ACCENT);
+        navSelectionBar.origin.set(0, 0);
+        navSelectionBar.offset.set(0, 0);
+      }
+      // 与 FlatNavItem 内部的 marker 完全对齐：paddingLeft = 16，垂直居中。
+      navSelectionBar.x = Math.round(navSelectionX + 16);
+      navSelectionBar.y = Math.round(navSelectionY + (h - barH) * 0.5);
+      navSelectionBar.visible = true;
+    }
+  }
+
+  function rowUnderPointer(pointerX:Float, pointerY:Float):Null<Component>
+  {
+    if (pageScroll == null || !pageScroll.hovering(pointerX, pointerY)) return null;
+
+    var hit:Null<Component> = null;
+    var hitArea:Float = 0;
+    for (row in selectableRows)
+    {
+      if (row == null || !isComponentShown(row)) continue;
+      final w:Float = row.width;
+      final h:Float = row.height;
+      if (!(w > 0) || !(h > 0)) continue;
+      final left:Float = row.screenLeft;
+      final top:Float = row.screenTop;
+      if (pointerX < left || pointerX > left + w || pointerY < top || pointerY > top + h) continue;
+      final area:Float = w * h;
+      if (hit == null || area < hitArea)
+      {
+        hit = row;
+        hitArea = area;
+      }
+    }
+    return hit;
+  }
+
+  function rowForFocusedControl():Null<Component>
+  {
+    var cur:Null<Component> = null;
+    try
+    {
+      cur = cast haxe.ui.focus.FocusManager.instance.focus;
+    }
+    catch (e:Dynamic)
+    {
+      cur = null;
+    }
+
+    var guard:Int = 0;
+    while (cur != null && guard < 16)
+    {
+      if (selectableRows.contains(cur)) return cur;
+      cur = cur.parentComponent;
+      guard++;
+    }
+    return null;
+  }
+
+  /** 行选中框：描边跟着当前悬停/焦点行，指数缓动（非线性）滑过去。 */
+  function updateRowSelection(elapsed:Float):Void
+  {
+    if (mobileLayout || rowSelectionFrame == null) return;
+    if (legacyModOptionsActive || confirmOverlay != null || root == null || root.hidden || pageScroll == null)
+    {
+      rowSelectionFrame.visible = false;
+      return;
+    }
+
+    final pointerX:Float = funkin.util.PointerUtil.x();
+    final pointerY:Float = funkin.util.PointerUtil.y();
+    final hovered:Null<Component> = rowUnderPointer(pointerX, pointerY);
+    if (hovered != null)
+    {
+      selectedRow = hovered;
+    }
+    else
+    {
+      final focusRow:Null<Component> = rowForFocusedControl();
+      if (focusRow != null) selectedRow = focusRow;
+    }
+
+    if (selectedRow != null && !selectableRows.contains(selectedRow)) selectedRow = null;
+    if (selectedRow == null && selectableRows.length > 0) selectedRow = selectableRows[0];
+    if (selectedRow == null || !isComponentShown(selectedRow))
+    {
+      rowSelectionFrame.visible = false;
+      rowFrameInited = false;
+      return;
+    }
+
+    final targetX:Float = selectedRow.screenLeft;
+    final targetY:Float = selectedRow.screenTop;
+    final w:Int = Std.int(Math.ceil(selectedRow.width));
+    final h:Int = Std.int(Math.ceil(selectedRow.height));
+    if (w < 2 || h < 2)
+    {
+      rowSelectionFrame.visible = false;
+      return;
+    }
+
+    if (rowFrameW != w || rowFrameH != h)
+    {
+      rowFrameW = w;
+      rowFrameH = h;
+      rowSelectionFrame.makeGraphic(w, h, FlxColor.TRANSPARENT);
+      FlxSpriteUtil.drawRoundRect(rowSelectionFrame, 1, 1, w - 2, h - 2, 9, 9, FlxColor.TRANSPARENT,
+        {thickness: 2, color: 0xFF000000 | FlatUI.ACCENT});
+      rowSelectionFrame.origin.set(0, 0);
+    }
+
+    if (!rowFrameInited)
+    {
+      rowFrameX = targetX;
+      rowFrameY = targetY;
+      rowFrameInited = true;
+    }
+    else
+    {
+      final k:Float = 1 - Math.exp(-Math.max(0, elapsed) * 16.0);
+      rowFrameX += (targetX - rowFrameX) * k;
+      rowFrameY += (targetY - rowFrameY) * k;
+    }
+
+    rowSelectionFrame.x = Math.round(rowFrameX);
+    rowSelectionFrame.y = Math.round(rowFrameY);
+    rowSelectionFrame.visible = true;
+  }
+
   override function update(elapsed:Float):Void
   {
+    if (mobileLeavingTo != null || mobilePendingAction != null)
+    {
+      super.update(elapsed);
+      // 退出竖屏设置时也主动同步画布，避免 Event.RESIZE 丢失导致一直等到 1.2s 超时。
+      funkin.mobile.util.MobileOrientation.syncCanvasToStage();
+      mobileLeaveElapsed += elapsed;
+      if (!funkin.mobile.util.MobileOrientation.isLogicalPortrait() || mobileLeaveElapsed >= 1.2)
+      {
+        final next:Null<Void->FlxState> = mobileLeavingTo;
+        final pending:Null<Void->Void> = mobilePendingAction;
+        mobileLeavingTo = null;
+        mobilePendingAction = null;
+        if (mobileWaitText != null)
+        {
+          remove(mobileWaitText, true);
+          mobileWaitText = null;
+        }
+        if (next != null) FlatWipe.leaveTo(next, EXIT_COVER_DURATION);
+        else if (pending != null) pending();
+      }
+      return;
+    }
+
+    if (mobileLayout)
+    {
+      // 安卓旋转后 Event.RESIZE 可能没送到 FlxGame：主动把逻辑画布同步到物理窗口尺寸。
+      funkin.mobile.util.MobileOrientation.syncCanvasToStage();
+
+      if (Std.int(FlxG.width) != mobileCanvasWidth || Std.int(FlxG.height) != mobileCanvasHeight)
+      {
+        // 尺寸变了（首次进入时旋转刚完成 / 设备尺寸变化）：重排 UI 并重播入场动画。
+        relayoutMobileForCanvas();
+      }
+    }
+
     var wasLegacyModOptionsActive:Bool = legacyModOptionsActive;
     if (wasLegacyModOptionsActive) bindLegacyModOptionPages();
     super.update(elapsed);
+
+    // menuBG 视差：无论哪一页都让背景跟着指针做指数缓动，不再是死图。
+    updateOptionsBackground(elapsed);
 
     // 重置按钮二次确认倒计时。
     if (resetConfirmArmed)
@@ -3402,6 +5344,7 @@ class OptionsState extends FlatUIState
     if (wasLegacyModOptionsActive)
     {
       if (legacyModOptionsActive && FlxG.keys.justPressed.ESCAPE) closeLegacyModOptions();
+      hideSelectionVisuals();
       updateOptionDescBar();
       return;
     }
@@ -3457,10 +5400,17 @@ class OptionsState extends FlatUIState
     // 底部解释条跟着当前悬停的选项刷新（FlatTip 在 super.update 里已经算好命中）。
     updateOptionDescBar();
 
-    // ---- ESC 返回主菜单（无捕获、无对话框、未在搜索时） ----
-    if (pendingBind == null && confirmOverlay == null && !searchFocused && FlxG.keys.justPressed.ESCAPE)
+    // 侧栏选中底 / 行选中框：用指数缓动（非线性）滑到当前目标。
+    updateSidebarSelection(elapsed);
+    updateRowSelection(elapsed);
+    updateSliderGlowPosition();
+
+    // ---- ESC / 返回键：移动端子页面先回设置首页，其余返回主菜单 ----
+    if (pendingBind == null && confirmOverlay == null && !searchFocused
+      && (FlxG.keys.justPressed.ESCAPE || (mobileLayout && FlxG.keys.justPressed.BACKSPACE)))
     {
-      exitToMainMenu();
+      if (mobileLayout && !mobileRootPage) showPage('root');
+      else exitToMainMenu();
     }
   }
 

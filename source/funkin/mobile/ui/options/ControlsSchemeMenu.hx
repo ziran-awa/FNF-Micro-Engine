@@ -209,6 +209,7 @@ class ControlsSchemeMenu extends MusicBeatSubState
     // 这里原来有一对 `skipNextTransIn/Out = true`。目标是 `OptionsState`（HaxeUI 的
     // `UIState` → `FlxState`），**不消费**这两个静态标记 ⇒ 纯泄漏，会随机吃掉之后某个
     // 界面的黑场淡入（表现为「有时候淡入有时候直接蹦出来」）。转场交给 `leaveTo()`。
+    funkin.ui.options.OptionsState.prepareMobileEntry();
     FlatWipe.leaveTo(() -> new funkin.ui.options.OptionsState());
   }
 

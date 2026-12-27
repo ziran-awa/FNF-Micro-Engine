@@ -96,6 +96,11 @@ class VirtualCustomButtons extends FlxSpriteGroup
     // 游戏内是 FunkinHitbox 的地盘：音符判定区占了下半屏，再叠浮层按键会互相抢触摸。
     if (Std.isOfType(state, funkin.play.PlayState)) return;
 
+    #if mobile
+    // 移动端设置页为竖屏界面，全局自定义按键不覆盖在上面，避免坐标错位。
+    if (Std.isOfType(state, funkin.ui.options.OptionsState)) return;
+    #end
+
     final entries:Array<SaveDataMobileCustomButton> = Preferences.getCustomButtonsFor(Preferences.CUSTOM_BUTTON_SCOPE_GLOBAL);
     if (entries.length == 0) return;
 

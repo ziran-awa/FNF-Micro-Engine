@@ -36,6 +36,8 @@ import codename.funkin.backend.week.WeekData;
 import codename.funkin.savedata.FunkinSave;
 import haxe.io.Path;
 import general.objects.screen.MouseEffect;
+import funkin.play.SourceReplay;
+import funkin.play.SourceSongSettings;
 
 using StringTools;
 
@@ -703,7 +705,8 @@ class PlayState extends MusicBeatState
 		FlxG.cameras.add(camHUD = new HudCamera(), false);
 		camHUD.bgColor.alpha = 0;
 
-		downscroll = Options.downscroll;
+		// 前端 source「歌曲设置」的滚动方向 / 滚动速度倍率同步（未设置时沿用 CNE 自己的设置）。
+		downscroll = SourceSongSettings.resolveDownscroll(Options.downscroll);
 
 		persistentUpdate = true;
 		persistentDraw = true;
@@ -711,7 +714,7 @@ class PlayState extends MusicBeatState
 		if (SONG == null)
 			SONG = Chart.parse('tutorial', difficulty = 'normal', variation = null);
 
-		scrollSpeed = SONG.scrollSpeed;
+		scrollSpeed = SONG.scrollSpeed * SourceSongSettings.getScrollSpeedMultiplier();
 
 		Conductor.setupSong(SONG);
 
@@ -802,6 +805,9 @@ class PlayState extends MusicBeatState
 
 		generateSong(SONG);
 
+		// 回放：检测是否处于前端发起的回放模式，否则本局录制输入。
+		SourceReplay.begin();
+
 		for(noteType in SONG.noteTypes) {
 			var scriptPath = Paths.script('data/notes/${noteType}');
 			if (Assets.exists(scriptPath) && !scripts.contains(scriptPath)) {
@@ -852,6 +858,23 @@ class PlayState extends MusicBeatState
 		}
 
 		add(strumLines);
+
+		// 前端 source「歌曲设置」的练习 / 自动游玩 / 游戏速度同步到 CNE。
+		if (SourceSongSettings.active)
+		{
+			if (SourceSongSettings.practice)
+			{
+				validScore = false;
+				canDie = false;
+			}
+			if (SourceSongSettings.botplay)
+			{
+				validScore = false;
+				for (line in strumLines.members)
+					if (line != null && !line.opponentSide) line.cpu = true;
+			}
+			applySongPlaybackRate();
+		}
 
 		splashHandler = new SplashHandler();
 		add(splashHandler);
@@ -1132,6 +1155,10 @@ class PlayState extends MusicBeatState
 
 		inst.onComplete = endSong;
 
+		// 真正起播伴奏 / 人声 / 各 strumLine 人声（从 Conductor offset 对齐开始）。
+		// 缺少这一步时倒计时结束后音乐会保持静音，只有暂停再恢复触发 resyncVocals 才开始播放。
+		resyncVocals();
+
 		updateDiscordPresence();
 
 		gameAndCharsCall("onStartSong");
@@ -1139,6 +1166,7 @@ class PlayState extends MusicBeatState
 
 	public override function destroy() {
 		MouseEffect.leaveGameplay();
+		SourceReplay.reset();
 		#if mobile
 		lime.system.System.allowScreenTimeout = Options.screenTimeOut;
 		#end
@@ -1336,7 +1364,29 @@ class PlayState extends MusicBeatState
 		vocals.play(true, time);
 		for (strumLine in strumLines.members) strumLine.vocals.play(true, time);
 
+		// 前端「歌曲设置」里的游戏速度（播放倍率）同样作用于重新起播后的音轨。
+		applySongPlaybackRate();
+
 		gameAndCharsCall("onVocalsResync");
+	}
+
+	/** 把前端单曲设置的游戏速度倍率应用到伴奏 / 人声 / 各轨道人声。 */
+	function applySongPlaybackRate():Void
+	{
+		final rate:Float = SourceSongSettings.getPlaybackRate();
+		if (Math.abs(rate - 1.0) < 0.0001) return;
+		try
+		{
+			if (inst != null) inst.pitch = rate;
+			if (vocals != null) vocals.pitch = rate;
+			if (strumLines != null)
+				for (line in strumLines.members)
+					if (line != null && line.vocals != null) line.vocals.pitch = rate;
+		}
+		catch (e:Dynamic)
+		{
+			trace('[CodeName] 应用歌曲播放倍率失败: $e');
+		}
 	}
 
 	/**
@@ -1491,7 +1541,13 @@ class PlayState extends MusicBeatState
 				startSong();
 			}
 		}
-		else if (FlxG.sound.music != null && (__vocalSyncTimer -= elapsed) < 0) {
+		else {
+			// 兜底：部分平台上音频通道结束事件不会触发，若伴奏已播到结尾则主动收歌，
+			// 避免时间归零后 Conductor 带着谱面从头循环。
+			if (!endingSong && startedCountdown && inst != null && inst.playing && inst.length > 1000 && inst.time >= inst.length - 8)
+				endSong();
+		}
+		if (!startingSong && FlxG.sound.music != null && (__vocalSyncTimer -= elapsed) < 0) {
 			__vocalSyncTimer = 1;
 
 			final instTime = FlxG.sound.music.getActualTime();
@@ -1532,6 +1588,9 @@ class PlayState extends MusicBeatState
 			gameOver(boyfriend);
 		else if (health >= maxHealth && canDadDie)
 			gameOver(dad);
+
+		// 回放：每帧推进回放帧（倒计时/结束时只清理边沿）。
+		SourceReplay.update(startedCountdown && !endingSong ? Conductor.songPosition : -1);
 
 		if (!inCutscene)
 			keyShit();
@@ -1739,6 +1798,7 @@ class PlayState extends MusicBeatState
 
 				var finalScroll:Float = event.params[1];
 				if (event.params[5] == true) finalScroll *= scrollSpeed;
+				else finalScroll *= SourceSongSettings.getScrollSpeedMultiplier();
 
 				if (event.params[0] == false)
 					scrollSpeed = finalScroll;
@@ -1815,7 +1875,9 @@ class PlayState extends MusicBeatState
 	 */
 	public function endSong():Void
 	{
+		if (_endSongCalled) return;
 		if (gameAndCharsEvent("onSongEnd", new CancellableEvent()).cancelled) return;
+		_endSongCalled = true;
 		endingSong = true;
 		canPause = false;
 		#if TOUCH_CONTROLS
@@ -1838,6 +1900,31 @@ class PlayState extends MusicBeatState
 				date: Date.now().toString()
 			}, getSongChanges());
 			#end
+
+			// 回放：保存本局输入与成绩（回放模式或无效局只清理状态）。
+			if (!chartingMode)
+			{
+				var rSick:Int = 0, rGood:Int = 0, rBad:Int = 0, rShit:Int = 0;
+				if (hits != null)
+				{
+					rSick = (hits.get('sick') ?? 0) + (hits.get('marvelous') ?? 0) + (hits.get('perfect') ?? 0);
+					rGood = hits.get('good') ?? 0;
+					rBad = hits.get('bad') ?? 0;
+					rShit = hits.get('shit') ?? 0;
+				}
+				final rHits:Int = rSick + rGood + rBad + rShit;
+				var rPct:Float = accuracy;
+				if (Math.isNaN(rPct) || rPct < 0) rPct = 0;
+				if (rPct > 1) rPct = 1;
+				final rFC:String = misses == 0 ? 'FC' : (misses <= 10 ? 'SDCB' : 'SDG');
+				final rNative:String = (SONG != null && SONG.meta != null && SONG.meta.name != null) ? SONG.meta.name : '';
+				final rSongId:Null<String> = funkin.system.CneRuntime.currentSourceSongId;
+				final rSongLength:Float = inst != null ? inst.length : 0;
+				final rMaxCombo:Int = Std.int(Math.max(maxCombo, combo));
+				SourceReplay.finish(rSongId != null && rSongId.length > 0 ? rSongId : rNative, rNative, difficulty,
+					variation != null ? variation : 'default', rSongLength, 1.0, 1.0, songScore, rPct, rFC, rHits, rMaxCombo,
+					misses, rSick, rGood, rBad, rShit);
+			}
 		}
 
 		startCutscene("end-", endCutscene, nextSong, false, false);
@@ -1956,7 +2043,9 @@ class PlayState extends MusicBeatState
 			return;
 		}
 
-		if (strumLine != null) strumLine.addHealth(event.healthGain);
+		// 前端单曲「生命扣除倍率」同步；练习模式不致死、失误即死立刻把血量清零。
+		if (strumLine != null) strumLine.addHealth(event.healthGain * SourceSongSettings.getHealthLoss());
+		if (SourceSongSettings.isInstakill() && !SourceSongSettings.practice) health = 0;
 		if (gf != null && event.gfSad && gf.hasAnimation(event.gfSadAnim))
 			gf.playAnim(event.gfSadAnim, event.forceGfAnim, MISS);
 
@@ -2078,7 +2167,7 @@ class PlayState extends MusicBeatState
 				if (event.player) hits[rating.name] += 1;
 			}
 
-			if (strumLine != null) strumLine.addHealth(event.healthGain);
+			if (strumLine != null) strumLine.addHealth(event.healthGain * SourceSongSettings.getHealthGain());
 
 			if (!event.animCancelled)
 				for(char in event.characters)

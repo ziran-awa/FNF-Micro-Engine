@@ -34,23 +34,23 @@ class Project extends HXProject
    */
   static final VERSION:String = "0.8.5";
   static final CN_VERSION:String = "1.1.0";
-  static final ENGINE_VERSION:String = "0.2.0";
+  static final ENGINE_VERSION:String = "0.2.1";
 
   /**
    * The build's number and version code.
    * Used when publishing the game to mobile app stores. Should increment with each patch.
    */
-  static final BUILD_NUMBER:Int = 87;
+  static final BUILD_NUMBER:Int = 88;
 
   /**
    * The game's name. Used as the default window title.
    */
-  static final TITLE:String = "FNF:Micro Engine";
+  static final TITLE:String = "Friday Night Funkin':Micro Engine";
 
   /**
    * The game's name on mobile. Used as the title for the game on the home screen.
    */
-  static final TITLE_MOBILE:String = "FNF";
+  static final TITLE_MOBILE:String = "MicroEngine";
 
   /**
    * A package name used for identifying the app on various app stores.
@@ -61,7 +61,7 @@ class Project extends HXProject
    * The name of the generated executable file.
    * For example, `"Funkin"` will create a file called `Funkin.exe`.
    */
-  static final EXECUTABLE_NAME:String = "Funkin";
+  static final EXECUTABLE_NAME:String = "MicroEngine";
 
   /**
    * The relative location of the source code.
@@ -207,12 +207,6 @@ class Project extends HXProject
    * Enabled on web, usually disabled on desktop.
    */
   static final EMBED_ASSETS:FeatureFlag = "EMBED_ASSETS";
-
-  /**
-   * `-DEXCLUDE_ARMV7`
-   * If this flag is enabled, armv7 won't be compiled when building android.
-   */
-  static final EXCLUDE_ARMV7:FeatureFlag = "EXCLUDE_ARMV7";
 
   /**
    * `-DFORCE_BLEND_SHADER`
@@ -695,10 +689,8 @@ class Project extends HXProject
 
     if (isAndroid())
     {
-      if (EXCLUDE_ARMV7.isEnabled(this))
-      {
-        this.excludeArchitectures.push(Architecture.ARMV7);
-      }
+      // 本项目安卓端仅支持 64 位 arm64，不再构建 32 位 armeabi-v7a。
+      this.excludeArchitectures.push(Architecture.ARMV7);
 
       config.set("android.minimum-sdk-version", ANDROID_MINIMUM_SDK_VERSION);
       config.set("android.target-sdk-version", ANDROID_TARGET_SDK_VERSION);
@@ -844,7 +836,6 @@ class Project extends HXProject
 
     // Should be false unless explicitly requested.
     GITHUB_BUILD.apply(this, false);
-    EXCLUDE_ARMV7.apply(this, false);
 
     // Should be true unless explicitly requested.
     HARDCODED_CREDITS.apply(this, true);
@@ -1557,6 +1548,14 @@ class Project extends HXProject
     // 打包进游戏的 Psych 源码引擎资源：独立放在游戏根目录的 Psych/assets（不包含可游玩歌曲）。
     addAssetLibrary("psychassets", false, false);
     addAssetPath("Psych", "Psych", "psychassets", ["*"], exclude, false, "assets");
+
+    // 移动端额外打包 Codename 源码引擎资源（桌面端使用游戏目录下已有的 CodeName/）。
+    // Android 首次启动时会由 `MobileSourceAssets` 把这两份资源释放到 mods 同级目录。
+    if (isMobile())
+    {
+      addAssetLibrary("cneassets", false, false);
+      addAssetPath("CodeName", "CodeName", "cneassets", ["*"], exclude, false, "assets");
+    }
 
     // 菜单扩展素材（Freeplay 的行卡片 / 详情面板底板等）。挂到 default 库的 `images/` 下，
     // 这样代码里 `Paths.image('menuExtendHide/freeplay/song/mask')` 就能直接取到。

@@ -22,6 +22,20 @@ class FlatNavItem extends HBox
   var hovered:Bool = false;
   var _selected:Bool = false;
 
+  /**
+   * 由外部统一绘制「选中框」（设置页的滑动高亮）时设成 true：
+   * 选中项自己不再贴 nav_selected 皮肤，避免和新加的滑动选中框叠两层。
+   */
+  public var externalSelection(default, set):Bool = false;
+
+  function set_externalSelection(value:Bool):Bool
+  {
+    if (externalSelection == value) return value;
+    externalSelection = value;
+    refresh();
+    return value;
+  }
+
   public var selected(get, set):Bool;
 
   public function new(label:String, itemHeight:Float = 44)
@@ -41,6 +55,7 @@ class FlatNavItem extends HBox
     marker.height = Math.round(itemHeight * 0.55);
     marker.verticalAlign = 'center';
     FlatUI.applySkin(marker, 'accent_bar');
+    marker.hidden = true;
     marker.visible = false;
     addComponent(marker);
 
@@ -81,7 +96,8 @@ class FlatNavItem extends HBox
   {
     if (_selected)
     {
-      FlatUI.applySkin(this, 'nav_selected', 8, 8, 24, 24);
+      if (externalSelection) FlatUI.clearSkin(this);
+      else FlatUI.applySkin(this, 'nav_selected', 8, 8, 24, 24);
     }
     else if (hovered)
     {
@@ -93,7 +109,15 @@ class FlatNavItem extends HBox
     }
     FlatUI.repaint(this);
 
-    marker.visible = _selected;
+    // `externalSelection` 时蓝色竖条由设置页的滑动高亮层统一绘制（和选中底一起缓动过去）；
+    // 其它使用 FlatNavItem 的页面仍在每一项内部直接显示。
+    //
+    // 必须用 HaxeUI 的 `hidden`，不能只写 `visible`：haxeui-flixel 的 ComponentImpl 在
+    // 组件就绪后的第二次 update 会按 `hidden == false` 调 `applyVisibility(true)` 把
+    // `visible` 强制改回 true —— 初始化时就会把每一项的蓝色竖条全画出来。
+    final showMarker:Bool = _selected && !externalSelection;
+    marker.hidden = !showMarker;
+    marker.visible = showMarker;
     caption.color = _selected ? TEXT_SELECTED : TEXT_NORMAL;
     FlatUI.repaint(caption);
   }

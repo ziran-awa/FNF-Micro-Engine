@@ -427,6 +427,7 @@ class BaseOptionsMenu extends MusicBeatSubstate
 	{
 		if(!controls.controllerMode) return;
 
+		if (alpha.letters.length == 0) return; // Alphabet 改用 MiSans FlxText 后没有位图字母
 		var gamepad:FlxGamepad = FlxG.gamepads.firstActive;
 		var model:FlxGamepadModel = gamepad != null ? gamepad.detectedModel : UNKNOWN;
 		var letter = alpha.letters[0];

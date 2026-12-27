@@ -15,6 +15,7 @@ import haxe.ui.events.MouseEvent;
  * 不依赖任何主题资源，也不参与布局（`Absolute` 不会重新定位子组件）。
  *
  * 尺寸按「一行 52px 也能一眼看清」来定：轨道 64×36，滑块 28。
+ * 移动端竖屏布局可以通过 `scaleFactor` 等比放大。
  *
  * 切换时滑块用 `FlxTween` 做 0.12s 的滑动补间（`animPos` 0→1），轨道/滑块配色在同一帧
  * 直接切到目标色 —— 颜色逐帧插值需要每帧重建位图，得不偿失，观感上也看不出区别。
@@ -42,6 +43,12 @@ class FlatSwitch extends Absolute
 
   var knob:Box;
 
+  /// 按 scaleFactor 计算的实例尺寸（默认即 64×36 / 28 / 4）。
+  public var trackWidth:Float = WIDTH;
+  public var trackHeight:Float = HEIGHT;
+  public var knobSize:Float = KNOB_SIZE;
+  public var knobPad:Float = KNOB_PAD;
+
   /// 滑块当前进度：0 = 关，1 = 开。补间只改这个值，再由 `layoutKnob()` 落到布局上。
   var animPos:Float = 0;
   var animTween:Null<FlxTween> = null;
@@ -50,22 +57,28 @@ class FlatSwitch extends Absolute
 
   public var selected(get, set):Bool;
 
-  public function new(initial:Bool = false)
+  public function new(initial:Bool = false, scaleFactor:Float = 1)
   {
     super();
 
-    width = WIDTH;
-    height = HEIGHT;
+    if (scaleFactor <= 0) scaleFactor = 1;
+    trackWidth = Math.round(WIDTH * scaleFactor);
+    trackHeight = Math.round(HEIGHT * scaleFactor);
+    knobSize = Math.round(KNOB_SIZE * scaleFactor);
+    knobPad = Math.max(2, Math.round(KNOB_PAD * scaleFactor));
+
+    width = trackWidth;
+    height = trackHeight;
     padding = 0;
     // `Absolute` 只画自己，不会替子组件排版；轨道背景就画在这个容器上。
     // 后端绘制时会再 +1，所以这里留 1px，避免圆角半径超过轨道高度的一半。
-    customStyle.borderRadius = (HEIGHT / 2) - 1;
+    customStyle.borderRadius = (trackHeight / 2) - 1;
 
     knob = new Box();
-    knob.width = KNOB_SIZE;
-    knob.height = KNOB_SIZE;
-    knob.top = (HEIGHT - KNOB_SIZE) / 2;
-    knob.customStyle.borderRadius = (KNOB_SIZE / 2) - 1;
+    knob.width = knobSize;
+    knob.height = knobSize;
+    knob.top = (trackHeight - knobSize) / 2;
+    knob.customStyle.borderRadius = Math.max(1, (knobSize / 2) - 1);
     addComponent(knob);
 
     // 点击命中会先落在最上层组件（滑块或轨道）上，后端把事件冒泡给父组件，
@@ -147,8 +160,8 @@ class FlatSwitch extends Absolute
    */
   function layoutKnob():Void
   {
-    var minX:Float = KNOB_PAD;
-    var maxX:Float = WIDTH - KNOB_SIZE - KNOB_PAD;
+    var minX:Float = knobPad;
+    var maxX:Float = trackWidth - knobSize - knobPad;
     knob.left = minX + (maxX - minX) * animPos;
   }
 

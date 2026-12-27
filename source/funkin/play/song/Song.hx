@@ -506,6 +506,17 @@ class Song implements IPlayStateScriptedClass implements IRegistryEntry<SongMeta
       return result;
     }
 
+    #if sys
+    // Psych/Codename 歌还没加载谱面时只有外壳（角色是默认的 bf/gf/dad），
+    // 不能按角色筛选变体，否则选了别的角色会把整首歌藏掉；此时把所有变体都当作可选。
+    if (SongRegistry.instance.isPsychSongPending(id))
+    {
+      var allVariations = variations;
+      allVariations.sort(SortUtil.defaultsThenAlphabetically.bind(Constants.DEFAULT_VARIATION_LIST));
+      return allVariations;
+    }
+    #end
+
     var result = [];
     for (variation in variations)
     {

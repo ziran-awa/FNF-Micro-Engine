@@ -15,7 +15,7 @@ class CodenameBuildField extends TextField {
 	public function reload() {
 		var versionMessage:String = Flags.VERSION_MESSAGE;
 		#if CODENAME_ENGINE_COMPAT
-		versionMessage += "\nNovaFlare Engine v1.2.1";
+		versionMessage += "\nMicro Engine v" + funkin.util.Constants.ENGINE_VERSION;
 		#end
 
 		#if COMPILE_EXPERIMENTAL

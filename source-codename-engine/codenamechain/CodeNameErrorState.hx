@@ -13,8 +13,8 @@ class CodeNameErrorState extends FlxState
 		FlxG.camera.bgColor = FlxColor.BLACK;
 		var text:FlxText = new FlxText(48, 80, FlxG.width - 96,
 			"CodeName could not start.\n\n" + (CodeNameMode.preparationError ?? "Unknown startup error")
-			+ (#if mobile "\n\nTap anywhere to return to NovaFlare on the next launch."
-			#else "\n\nPress Enter or Escape to return to NovaFlare on the next launch." #end), 24);
+			+ (#if mobile "\n\nTap anywhere to return to Micro Engine on the next launch."
+			#else "\n\nPress Enter or Escape to return to Micro Engine on the next launch." #end), 24);
 		text.setFormat(null, 24, FlxColor.WHITE, LEFT);
 		add(text);
 	}

@@ -513,7 +513,7 @@ class CodenameModHandler
       var parsed:Null<Dynamic> = null;
       try
       {
-        parsed = PsychJson.parse(sys.io.File.getContent(path));
+        parsed = PsychJson.parse(PsychJson.readText(path));
       }
       catch (e:Dynamic)
       {
@@ -1666,7 +1666,7 @@ class CodenameModHandler
 
         try
         {
-          var parsed:Null<Dynamic> = PsychJson.parse(sys.io.File.getContent(candidate));
+          var parsed:Null<Dynamic> = PsychJson.parse(PsychJson.readText(candidate));
           if (parsed != null) return parsed;
         }
         catch (e:Dynamic)

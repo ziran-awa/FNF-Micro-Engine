@@ -55,6 +55,14 @@ class FlatScroll extends Absolute
   /// 是否启用缓动（关闭则瞬间跳转，保持旧行为）。
   public var smoothing:Bool = true;
 
+  // ---- 切页入场动画：行从侧边轻滑入位（由 FlatScroll 自己写 left，避免与布局互相覆盖） ----
+  /// 入场方向：0 = 未播放，1 = 从右侧滑入（进入分组），-1 = 从左侧滑入（返回上级）。
+  var introDirection:Int = 0;
+  var introElapsed:Float = 0;
+  var introDuration:Float = 0.34;
+  var introDistance:Float = 0;
+  var introStagger:Float = 0;
+
   /// 缓动速率（指数收敛系数，越大越快）。
   static inline final SMOOTH_RATE:Float = 16;
 
@@ -187,6 +195,39 @@ class FlatScroll extends Absolute
     return entries.length;
   }
 
+  /// 当前列表里的全部行视图（新页面淡入、行选中框等按需取用）。
+  public function getRowViews():Array<Component>
+  {
+    var views:Array<Component> = [];
+    for (entry in entries)
+    {
+      if (entry.view != null) views.push(entry.view);
+    }
+    return views;
+  }
+
+  /**
+   * 播放切页入场：各行按顺序从侧边滑入最终位置。
+   * `direction = 1` 从右滑入（进入分组），`-1` 从左滑入（返回设置首页）。
+   */
+  public function playIntro(direction:Int = 1, duration:Float = 0.34, distance:Float = 46, stagger:Float = 0.026):Void
+  {
+    introDirection = direction >= 0 ? 1 : -1;
+    introDuration = Math.max(0.04, duration);
+    introDistance = Math.max(0, distance);
+    introStagger = Math.max(0, stagger);
+    introElapsed = 0;
+    layoutDirty = true;
+  }
+
+  public function cancelIntro():Void
+  {
+    if (introDirection == 0 && introDistance == 0) return;
+    introDirection = 0;
+    introElapsed = 0;
+    layoutDirty = true;
+  }
+
   public function scrollBy(slots:Int):Void
   {
     var maxOffset:Int = Std.int(Math.max(0, totalSlots - visibleSlots));
@@ -259,6 +300,13 @@ class FlatScroll extends Absolute
     // 布局完成前 width/height 是 0 或 NaN，此时算不出可见槽数，等下一帧。
     if (!(widthNow > 1) || !(heightNow > 0)) return;
 
+    // 入场动画播放期间每帧都要重排（把行从偏移位置逐步滑回 left = 0）。
+    if (introDirection != 0)
+    {
+      introElapsed += FlxG.elapsed;
+      layoutDirty = true;
+    }
+
     var slotsNow:Int = Std.int((heightNow + 0.5) / slotHeight);
     if (slotsNow < 1) slotsNow = 1;
 
@@ -300,16 +348,41 @@ class FlatScroll extends Absolute
     content.width = rowWidth;
     content.height = Math.max(usedHeight, totalSlots * slotHeight);
 
+    var introStillRunning:Bool = false;
+    var introIndex:Int = 0;
     for (entry in entries)
     {
       var onScreen:Bool = (entry.slot + entry.slots > renderOffset) && (entry.slot < renderOffset + visibleSlots);
 
+      var leftOffset:Float = 0;
+      if (introDirection != 0)
+      {
+        final delay:Float = introIndex * introStagger;
+        final t:Float = Math.max(0, Math.min(1, (introElapsed - delay) / introDuration));
+        if (t < 1) introStillRunning = true;
+        // quartOut：入场很快、收尾平滑，和设置页其它指数缓动一致。
+        final eased:Float = 1 - Math.pow(1 - t, 4);
+        leftOffset = (1 - eased) * introDistance * introDirection;
+      }
+
       entry.view.percentWidth = null;
       entry.view.width = rowWidth;
       entry.view.height = entry.slots * slotHeight - GAP;
-      entry.view.left = 0;
+      entry.view.left = leftOffset;
       entry.view.top = (entry.slot - renderOffset) * slotHeight + GAP / 2;
       entry.view.visible = onScreen;
+      introIndex++;
+    }
+
+    if (introDirection != 0 && !introStillRunning)
+    {
+      introDirection = 0;
+      introDistance = 0;
+      layoutDirty = true; // 下一帧把 left 归零后停止
+    }
+    else if (introDirection != 0)
+    {
+      layoutDirty = true;
     }
 
     updateBar(overflow, rowWidth, usedHeight);

@@ -98,7 +98,7 @@ class CodeNameIntroState extends FlxState
 
 		skipText = new FlxText(0, FlxG.height - 26, 0,
 			"Press " + #if android "Back on your Phone " #else "Enter " #end + "to skip", 18);
-		skipText.setFormat(Assets.getFont("assets/fonts/montserrat.ttf").fontName, 18);
+		skipText.setFormat(Assets.getFont("assets/fonts/Atlas.ttf").fontName, 18);
 		skipText.alpha = 0;
 		skipText.alignment = CENTER;
 		skipText.screenCenter(flixel.util.FlxAxes.X);

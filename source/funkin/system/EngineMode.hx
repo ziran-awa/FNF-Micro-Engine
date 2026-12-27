@@ -111,6 +111,10 @@ class EngineMode
   static function locateCodeNameRoot():Null<String>
   {
     #if sys
+    // 移动端 / 新布局：CodeName/assets 与 mods 同级放在共享目录中时优先使用。
+    final sharedRoot:Null<String> = funkin.system.MobileSourceAssets.findRoot('CodeName');
+    if (sharedRoot != null) return sharedRoot;
+
     final cwd:String = Sys.getCwd();
     final candidates:Array<String> = [
       haxe.io.Path.join([cwd, 'Funkin', 'CodeName']),

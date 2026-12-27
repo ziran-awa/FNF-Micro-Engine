@@ -107,6 +107,15 @@ class FullScreenScaleMode extends flixel.system.scaleModes.BaseScaleMode
   @:noCompletion
   private static var finishingAwait:Bool = false;
 
+  #if mobile
+  /// 上一次同步给整屏相机的逻辑画布尺寸（用于自愈：相机尺寸可能停留在更早一次 resize 之前）。
+  @:noCompletion
+  private static var lastCanvasWidth:Int = -1;
+
+  @:noCompletion
+  private static var lastCanvasHeight:Int = -1;
+  #end
+
   /**
    * Constructor for `FullScreenScaleMode`.
    *
@@ -192,6 +201,11 @@ class FullScreenScaleMode extends flixel.system.scaleModes.BaseScaleMode
   public function onMeasureInstant(Width:Int, Height:Int):Void
   {
     finishingAwait = true;
+    #if mobile
+    // 在把 FlxG.width/height 重置为初始值之前记下上一次的逻辑画布尺寸。
+    final previousCanvasWidth:Float = FlxG.width;
+    final previousCanvasHeight:Float = FlxG.height;
+    #end
     untyped FlxG.width = FlxG.initialWidth;
     untyped FlxG.height = FlxG.initialHeight;
 
@@ -206,8 +220,57 @@ class FullScreenScaleMode extends flixel.system.scaleModes.BaseScaleMode
 
     adjustGameSize();
 
+    #if mobile
+    syncCamerasToCanvas(previousCanvasWidth, previousCanvasHeight);
+    #end
+
     finishingAwait = false;
   }
+
+  #if mobile
+  /**
+   * 旋转屏幕 / 全屏拉伸 / 窗口尺寸变化后，把「整屏相机」同步到新的逻辑画布。
+   *
+   * 背景：`FlxGame.switchState()` 会把默认相机重置成 `new FunkinCamera()`，尺寸取的是
+   * **切换那一刻**的 `FlxG.width/height`。而 `FullScreenScaleMode` 会在旋转（竖屏设置页）
+   * 或全屏拉伸时改写这两个值；`FlxG.cameras.resize()` 只重算缩放，不改相机宽高。
+   * 相机若仍停在旧画布尺寸：
+   * - 竖屏设置页只露出旧 16:9 的一条（其余被裁掉）＝「显示不完整」；
+   * - 全屏拉伸时 HaxeUI 按新画布排版、相机却只画旧宽度＝控件和文字整体偏移 / 被裁。
+   * 因此这里只同步「尺寸正好等于旧逻辑画布、上一次同步画布或初始画布」的相机，
+   * 状态里自己定尺寸的小相机（zoom != 1 或尺寸对不上）保持不动。
+   */
+  private function syncCamerasToCanvas(previousWidth:Float, previousHeight:Float):Void
+  {
+    if (FlxG.cameras == null || FlxG.cameras.list == null) return;
+
+    final newWidth:Int = Math.ceil(FlxG.width);
+    final newHeight:Int = Math.ceil(FlxG.height);
+    if (newWidth <= 0 || newHeight <= 0) return;
+
+    final oldWidth:Int = Math.round(previousWidth);
+    final oldHeight:Int = Math.round(previousHeight);
+
+    for (camera in FlxG.cameras.list)
+    {
+      if (camera == null || camera.zoom != 1) continue;
+
+      final camWidth:Int = Math.round(camera.width);
+      final camHeight:Int = Math.round(camera.height);
+      final matchesCanvas:Bool = (camWidth == oldWidth && camHeight == oldHeight)
+        || (camWidth == lastCanvasWidth && camHeight == lastCanvasHeight)
+        || (camWidth == FlxG.initialWidth && camHeight == FlxG.initialHeight);
+
+      if (matchesCanvas && (camWidth != newWidth || camHeight != newHeight))
+      {
+        camera.setSize(newWidth, newHeight);
+      }
+    }
+
+    lastCanvasWidth = newWidth;
+    lastCanvasHeight = newHeight;
+  }
+  #end
 
   /**
    * Add fake cutouts into the screen.
@@ -504,9 +567,15 @@ class FullScreenScaleMode extends flixel.system.scaleModes.BaseScaleMode
   @:noCompletion
   private static function set_enabled(Value:Bool):Bool
   {
-    if (ratioAxis == FlxAxes.X #if android
-      && (extension.androidtools.os.Build.VERSION.SDK_INT >= extension.androidtools.os.Build.VERSION_CODES.P
-        || extension.androidtools.Tools.isTablet()) #end)
+    #if android
+    // 安卓:竖屏自然方向或设置页强制竖屏时 ratioAxis 是 Y。旧条件要求 ratioAxis == X 才允许
+    // enabled，竖屏会被锁成 16:9 居中黑边（只显示中间一条、触摸坐标错位）。
+    // 这里不再探测 SDK_INT / isTablet（JNI 静态字段在某些设备上可能取不到值），安卓始终允许。
+    enabled = Value;
+    #elseif mobile
+    enabled = Value;
+    #else
+    if (ratioAxis == FlxAxes.X)
     {
       enabled = Value;
     }
@@ -514,6 +583,7 @@ class FullScreenScaleMode extends flixel.system.scaleModes.BaseScaleMode
     {
       enabled = false;
     }
+    #end
 
     if (instance != null)
     {

@@ -2,7 +2,9 @@ package codename.funkin.menus;
 
 import flixel.FlxState;
 import flixel.effects.FlxFlicker;
+import flixel.text.FlxText;
 import flixel.tweens.FlxTween;
+import flixel.util.FlxColor;
 import codename.funkin.backend.FunkinText;
 import codename.funkin.backend.scripting.events.menu.MenuChangeEvent;
 import codename.funkin.backend.scripting.events.NameEvent;
@@ -93,7 +95,7 @@ class MainMenuState extends MusicBeatState
 
 		changeItem();
 
-		devModeWarning = new FunkinText(0, FlxG.height - 50, 1280, "You have to enable DEVELOPER MODE in the miscellaneous settings!", 24);
+		devModeWarning = new FunkinText(0, FlxG.height - 50, 1280, "你需要在其他设置中启用开发者模式！", 24);
 		devModeWarning.alignment = CENTER;
 		add(devModeWarning);
 		devModeWarning.scrollFactor.set();
@@ -144,8 +146,10 @@ class MainMenuState extends MusicBeatState
 			if (upP || downP || scroll != 0)  // like this we wont break mods that expect a 0 change event when calling sometimes  - Nex
 				changeItem((upP ? -1 : 0) + (downP ? 1 : 0) - scroll);
 
-			if (controls.BACK)
+			if (controls.BACK) {
+				if (funkin.system.CneRuntime.exitSourceMenu()) return;
 				FlxG.switchState(new TitleState());
+			}
 
 			#if MOD_SUPPORT
 			if (controls.SWITCHMOD) {

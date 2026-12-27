@@ -400,6 +400,19 @@ class StoryMenuState extends MusicBeatState
 		#if !switch
 		intendedScore = Highscore.getWeekScore(loadedWeeks[curWeek].fileName, curDifficulty);
 		#end
+		prefetchFirstSong();
+	}
+
+	/** 选中周目 / 难度后预读第一首歌的谱面 JSON（后台线程读盘 → 主线程解析）。 */
+	function prefetchFirstSong():Void
+	{
+		if (curWeek < 0 || curWeek >= loadedWeeks.length || curDifficulty < 0) return;
+		var songs:Array<Dynamic> = loadedWeeks[curWeek].songs;
+		if (songs == null || songs.length == 0) return;
+		var first:String = Std.string(songs[0][0]).toLowerCase();
+		var diffic:String = Difficulty.getFilePath(curDifficulty);
+		if (diffic == null) diffic = '';
+		Song.prefetch(first + diffic, first);
 	}
 
 	var lerpScore:Int = 49324858;
@@ -487,5 +500,6 @@ class StoryMenuState extends MusicBeatState
 		#if !switch
 		intendedScore = Highscore.getWeekScore(loadedWeeks[curWeek].fileName, curDifficulty);
 		#end
+		prefetchFirstSong();
 	}
 }

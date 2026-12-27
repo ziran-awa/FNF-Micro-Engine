@@ -63,6 +63,10 @@ class CneRuntime
 			? params.targetVariation
 			: funkin.util.Constants.DEFAULT_VARIATION;
 
+		// 同步前端 source 的「歌曲设置」（滚动速度 / 游戏速度 / 方向 / 生命倍率 / 即死 / 练习 / 自动游玩）。
+		funkin.play.SourceSongSettings.clear();
+		funkin.play.SourceSongSettings.loadFromParams(params, currentSourceSongId, currentSourceVariation);
+
 		final launch = EngineMode.resolveCompanionSong(params);
 		enterSongRaw(launch.song, launch.difficulty, launch.variation, launch.modFolder);
 	}
@@ -74,6 +78,47 @@ class CneRuntime
 		currentSourceDifficulty = difficulty;
 		currentSourceVariation = variation != null ? variation : funkin.util.Constants.DEFAULT_VARIATION;
 		enterSongRaw(song, difficulty, variation, modFolder);
+	}
+
+	/**
+	 * 前端 Freeplay 选中歌曲时预取 CNE 原版 `Chart.parse` 要读的谱面 / meta / events 文本：
+	 * 后台线程读盘 → 主线程解析（`PlayState.loadSong` → `Chart.parse` 直接命中预读缓存）。
+	 * 不初始化 CNE 后端，不改资源库状态；该模组可能还不是当前加载模组，按模组目录额外探测。
+	 */
+	public static function prefetchSong(params:PlayStateParams):Void
+	{
+		#if sys
+		try
+		{
+			final songObj = params != null ? params.targetSong : null;
+			if (songObj == null) return;
+			if (!EngineMode.canRunSongInCurrentMode(songObj.id)) return;
+
+			final launch = EngineMode.resolveCompanionSong(params);
+			if (launch.song == null || launch.song.length == 0) return;
+
+			var modsRoot:String = CneRuntime.modsRoot;
+			if (modsRoot == null || modsRoot.length == 0)
+			{
+				final codeRoot:Null<String> = EngineMode.codeNameRoot;
+				if (codeRoot != null) modsRoot = Path.join([codeRoot, 'mods-codename']);
+			}
+			var modRoot:Null<String> = null;
+			if (launch.modFolder != null && launch.modFolder.length > 0 && modsRoot != null && modsRoot.length > 0)
+				modRoot = Path.join([modsRoot, launch.modFolder]);
+
+			codename.funkin.backend.chart.Chart.prefetch(launch.song, launch.difficulty, launch.variation, modRoot);
+		}
+		catch (e:Dynamic) {}
+		#end
+	}
+
+	/** 离开前端 Freeplay 且不进歌时，丢弃已预取的谱面文本（避免一直持有大 JSON）。 */
+	public static function clearPrefetch():Void
+	{
+		#if sys
+		try codename.funkin.backend.chart.Chart.clearPreloadedTexts() catch (e:Dynamic) {}
+		#end
 	}
 
 	static function enterSongRaw(song:String, difficulty:Null<String>, variation:Null<String>, modFolder:Null<String>):Void
@@ -102,6 +147,8 @@ class CneRuntime
 
 		trace('[CodeName] Direct PlayState: song=$song diff=$diff variation=$variation');
 		codename.funkin.game.PlayState.loadSong(song, diff, variation, false, false);
+		// `loadSong` 里的 `Chart.parse` 已经同步消耗完预取文本，清掉剩余候选项。
+		codename.funkin.backend.chart.Chart.clearPreloadedTexts();
 		FlxG.switchState(new codename.funkin.game.PlayState());
 	}
 
@@ -113,6 +160,11 @@ class CneRuntime
 		if (root == null || assetsRoot == null) throw 'Codename assets folder was not found.';
 
 		modsRoot = Path.join([root, 'mods-codename']);
+		#if android
+		// Android 共享存储不能建符号链接：直接复用玩家与前端共用的 mods 目录。
+		final sharedMods:Null<String> = funkin.system.MobileSourceAssets.modsRoot();
+		if (sharedMods != null && sharedMods.length > 0) modsRoot = sharedMods;
+		#end
 		addonsRoot = Path.join([root, 'addons']);
 		ensureDir(modsRoot);
 		ensureDir(addonsRoot);
@@ -129,6 +181,10 @@ class CneRuntime
 		final autoloadPath:String = Path.join([modsRoot, 'autoload.txt']);
 		if (modFolder != null && modFolder.length > 0)
 		{
+			#if android
+			// Android 的 modsRoot 直接就是共享 mods 目录，不需要再建目录联接。
+			File.saveContent(autoloadPath, modFolder);
+			#else
 			final exeDir:String = Path.directory(Sys.programPath());
 			final sourceMod:String = Path.join([exeDir, 'mods', modFolder]);
 			final linkPath:String = Path.join([modsRoot, modFolder]);
@@ -140,6 +196,7 @@ class CneRuntime
 				}
 				File.saveContent(autoloadPath, modFolder);
 			}
+			#end
 		}
 		else if (FileSystem.exists(autoloadPath))
 		{
@@ -204,6 +261,7 @@ class CneRuntime
 	/** 从 CNE PlayState 退出时恢复当前 source 前端的资源库与缩放设置。 */
 	public static function restoreFrontend():Void
 	{
+		funkin.play.SourceSongSettings.clear();
 		if (!initialized) return;
 		try
 		{
@@ -221,18 +279,89 @@ class CneRuntime
 		}
 	}
 
-	/** CNE 歌曲结束/退出时回到当前 source 前端的 Freeplay。 */
+	/** CNE 歌曲结束 / 角色死亡后退出时，按来源回到 source 前端的 Story 或 Freeplay。 */
 	public static function exitToFrontend():Void
 	{
 		restoreFrontend();
+		final storyMode:Bool = funkin.play.PlayStatePlaylist.isStoryMode;
 		funkin.ui.transition.LoadingState.transition(function()
 		{
-			FlxG.switchState(new funkin.ui.freeplay.FreeplayState());
+			if (storyMode)
+			{
+				funkin.play.PlayStatePlaylist.reset();
+				FlxG.switchState(new funkin.ui.story.StoryMenuState());
+			}
+			else
+			{
+				FlxG.switchState(new funkin.ui.freeplay.FreeplayState());
+			}
 		});
 	}
 
 	static var modsReturnState:Null<Void->flixel.FlxState> = null;
 	static var embeddedModsMenu:Bool = false;
+
+	static var sourceMenuReturnState:Null<Void->flixel.FlxState> = null;
+
+	/** 不要求当前全局模式已经是 Codename；只要本机存在 CodeName/assets 就能直接进入源码界面。 */
+	public static function canOpenSourceMenu():Bool
+	{
+		EngineMode.detect();
+		final codeRoot:Null<String> = EngineMode.codeNameRoot;
+		final assets:Null<String> = EngineMode.codeNameAssetsRoot;
+		return codeRoot != null && assets != null && FileSystem.exists(assets) && FileSystem.isDirectory(assets);
+	}
+
+	/**
+	 * 从 source 前端预加载并进入 Codename 源码主菜单（实时交叉淡入过渡）。
+	 * 返回时由 CNE MainMenuState 的 BACK 钩子交给 `exitSourceMenu()` 回到传入的来源界面。
+	 */
+	public static function openSourceMenu(returnState:Void->flixel.FlxState):Bool
+	{
+		if (!canOpenSourceMenu()) return false;
+		sourceMenuReturnState = returnState;
+		// 进入 Codename 原生菜单后清掉前端进歌记录，原生选歌由 ScoreSync 按原生曲目信息反查前端 id。
+		currentSourceSongId = null;
+		currentSourceDifficulty = null;
+		currentSourceVariation = null;
+		funkin.play.SourceSongSettings.clear();
+		final ok:Bool = funkin.system.SourceMenuOverlay.switchTo(function()
+		{
+			preparePaths();
+			linkModsForMenu();
+			if (!initialized)
+			{
+				initBackend();
+			}
+			else
+			{
+				activateBackend();
+				codename.funkin.backend.system.MainState.initBackendLibraries(false);
+			}
+			MainKeybindSync.applyToCnE();
+		}, function()
+		{
+			return new codename.funkin.menus.MainMenuState();
+		});
+		if (!ok) sourceMenuReturnState = null;
+		return ok;
+	}
+
+	/** 从 Codename 源码主菜单返回 source 前端；不在源码界面里时返回 false。 */
+	public static function exitSourceMenu():Bool
+	{
+		if (sourceMenuReturnState == null) return false;
+		final factory:Void->flixel.FlxState = sourceMenuReturnState;
+		sourceMenuReturnState = null;
+		funkin.system.SourceMenuOverlay.switchTo(function()
+		{
+			restoreFrontend();
+		}, function()
+		{
+			return factory != null ? factory() : new funkin.ui.mainmenu.MainMenuState();
+		});
+		return true;
+	}
 
 	/** Codename 模式下从 source 前端进入 CNE 自己的模组切换界面。 */
 	public static function openModsMenu(returnState:Void->flixel.FlxState):Bool
@@ -262,6 +391,7 @@ class CneRuntime
 	static function linkModsForMenu():Void
 	{
 		#if sys
+		#if !android
 		if (modsRoot == null) return;
 		ensureDir(modsRoot);
 		final exeDir:String = Path.directory(Sys.programPath());
@@ -272,6 +402,7 @@ class CneRuntime
 			if (!FileSystem.exists(linkPath) && FileSystem.exists(sourceMod) && FileSystem.isDirectory(sourceMod))
 				Sys.command('cmd.exe', ['/c', 'mklink', '/J', linkPath, sourceMod]);
 		}
+		#end
 		#end
 	}
 

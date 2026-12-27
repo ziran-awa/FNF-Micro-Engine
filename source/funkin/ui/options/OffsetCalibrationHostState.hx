@@ -75,6 +75,7 @@ class OffsetCalibrationHostState extends MusicBeatState
       FlxG.sound.music.fadeIn(0.5, 1);
     });
     // 校准页是设置页的子页：进来有帘幕，回去也要有。
+    OptionsState.prepareMobileEntry();
     FlatWipe.leaveTo(() -> new OptionsState());
   }
 }

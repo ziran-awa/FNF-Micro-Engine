@@ -6,7 +6,7 @@ class ExtraSettings extends TreeMenuScreen
 	{
 		super('Extra Setting', 'Extra settings for the Codename state chain.');
 
-		add(new NumOption('Watermark Size', 'Changes the NovaFlare watermark size in Codename.',
+		add(new NumOption('Watermark Size', 'Changes the Micro Engine watermark size in Codename.',
 			0, 5, 0.1, 'watermarkScale', value ->
 				codenamechain.CodeNameOverlaySettings.applyWatermarkScale(value)));
 
@@ -22,6 +22,6 @@ class ExtraSettings extends TreeMenuScreen
 		#end
 
 		add(new Checkbox('Skip Title Video',
-			'Skips the NovaFlare startup video when entering Codename.', 'skipTitleVideo'));
+			'Skips the Micro Engine startup video when entering Codename.', 'skipTitleVideo'));
 	}
 }

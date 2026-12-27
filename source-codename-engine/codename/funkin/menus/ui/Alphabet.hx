@@ -5,6 +5,10 @@ import haxe.ds.Vector;
 import codename.funkin.menus.ui.effects.RegionEffect;
 
 import flixel.animation.FlxAnimation;
+import flixel.text.FlxText;
+import flixel.text.FlxText.FlxTextAlign;
+import flixel.text.FlxText.FlxTextBorderStyle;
+import flixel.util.FlxColor;
 import flixel.util.FlxDirectionFlags;
 import flixel.math.FlxPoint;
 import flixel.math.FlxAngle;
@@ -175,12 +179,60 @@ class Alphabet extends FlxSprite {
 	public var isMenuItem:Bool = false;
 	public var itemHeight:Float = 120;
 
+	// 位图 Alphabet 只有拉丁字形：任何包含中文 / 非 ASCII 的文本自动改用 MiSans FlxText 渲染，
+	// 同时保留原 Alphabet 的 x/y/alpha/scale/菜单跟随逻辑；纯英文文本仍走原位图渲染。
+	var zhText:FlxText = null;
+	var usingZh:Bool = false;
+
+	static function hasNonAscii(str:String):Bool {
+		if (str == null) return false;
+		for (i in 0...str.length) {
+			if (str.charCodeAt(i) > 127) return true;
+		}
+		return false;
+	}
+
 	public function new(?x:Float, ?y:Float, ?text:String = "", ?font:OneOfTwo<String, Bool> = "normal") {
 		super(x, y);
+		zhText = new FlxText(0, 0, 0, '', 36);
+		zhText.visible = false;
 		this.text = text;
 		if (font != "<SKIP>")
 			this.font = (font is String) ? font : ((font == true) ? "bold" : "normal"); // == true just in case
 		this.__renderData = new AlphabetRenderData(this);
+	}
+
+	function prepareZhText():Void {
+		if (zhText == null) return;
+		final isBold:Bool = font == "bold";
+		final size:Int = isBold ? 42 : 34;
+		final align:FlxTextAlign = switch (alignment) {
+			case CENTER: FlxTextAlign.CENTER;
+			case RIGHT: FlxTextAlign.RIGHT;
+			default: FlxTextAlign.LEFT;
+		};
+		zhText.setFormat('assets/fonts/Atlas.ttf', size, FlxColor.WHITE, align,
+			isBold ? FlxTextBorderStyle.OUTLINE : FlxTextBorderStyle.NONE, FlxColor.BLACK);
+		zhText.borderSize = isBold ? 3 : 0;
+		zhText.text = text;
+		zhText.updateHitbox();
+	}
+
+	function syncZhText():Void {
+		if (zhText == null) return;
+		zhText.x = x;
+		zhText.y = y;
+		zhText.scale.set(scale.x, scale.y);
+		zhText.alpha = alpha;
+		zhText.color = color;
+		zhText.visible = visible;
+		zhText.antialiasing = antialiasing;
+		zhText.alignment = switch (alignment) {
+			case CENTER: FlxTextAlign.CENTER;
+			case RIGHT: FlxTextAlign.RIGHT;
+			default: FlxTextAlign.LEFT;
+		};
+		zhText.scrollFactor.copyFrom(scrollFactor);
 	}
 
 	override function update(elapsed:Float):Void {
@@ -215,6 +267,12 @@ class Alphabet extends FlxSprite {
 	}
 
 	override function draw():Void {
+		if (__queueResize) recalcSizes();
+		if (usingZh) {
+			syncZhText();
+			if (zhText != null && visible && exists) zhText.draw();
+			return;
+		}
 		__ogForceScreen = forceIsOnScreen;
 		forceIsOnScreen = true;
 		super.draw();
@@ -413,6 +471,15 @@ class Alphabet extends FlxSprite {
 
 	function recalcSizes():Void {
 		__queueResize = false;
+		// Alphabet 全部改用 MiSans FlxText 渲染（不再绘制位图字母表）。
+		usingZh = true;
+		if (usingZh) {
+			prepareZhText();
+			@:bypassAccessor textWidth = zhText.width;
+			textHeight = zhText.height;
+			origin.set(textWidth * 0.5 + originOffset.x, textHeight * 0.5 + originOffset.y);
+			return;
+		}
 		var curLine = 0;
 		var daText = switch (forceCase) {
 			case UPPER: text.toUpperCase();
@@ -898,6 +965,7 @@ class Alphabet extends FlxSprite {
 		__drawScale = FlxDestroyUtil.put(__drawScale);
 		__renderData = null;
 		__laneWidths = null;
+		zhText = FlxDestroyUtil.destroy(zhText);
 		effects = null;
 		letterData = null;
 		defaults = null;
@@ -939,7 +1007,8 @@ class Alphabet extends FlxSprite {
 
 	function set_font(value:String):String {
 		if (font != value) {
-			loadFont(font = value);
+			font = value;
+			__queueResize = true;
 		}
 		return value;
 	}

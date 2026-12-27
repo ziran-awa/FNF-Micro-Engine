@@ -171,6 +171,8 @@ class FlxSound extends FlxBasic
 	 * Internal tracker for whether the sound is paused or not (not the same as stopped).
 	 */
 	var _paused:Bool;
+	/** 防止「update 到达 endTime」与 SOUND_COMPLETE 事件各触发一次完成回调。 */
+	var _completed:Bool = false;
 	
 	/**
 	 * Internal tracker for volume.
@@ -333,7 +335,8 @@ class FlxSound extends FlxBasic
 			amplitude = 0;
 		}
 		
-		if (endTime != null && _time >= endTime)
+		// 留一点余量：部分后端/音频格式的 channel.position 会停在略小于 length 的位置。
+		if (endTime != null && endTime > 0 && _time >= endTime - 4)
 			stopped();
 	}
 	
@@ -444,6 +447,7 @@ class FlxSound extends FlxBasic
 		autoDestroy = AutoDestroy;
 		updateTransform();
 		exists = true;
+		_completed = false;
 		onComplete = OnComplete;
 		#if FLX_PITCH
 		pitch = 1;
@@ -500,7 +504,10 @@ class FlxSound extends FlxBasic
 		else
 			startSound(StartTime);
 			
-		endTime = EndTime;
+		// 不传 EndTime 时必须沿用音频总时长：CNE 的 startSong/resyncVocals 都是 play(true, time)
+		// 不传第三参，旧代码写成 `endTime = EndTime`（null）会让 update() 的播完检测彻底失效，
+		// 歌曲结束后不会触发 endSong，Conductor 又跟着音乐时间回到 0 → 整首歌循环重播。
+		endTime = EndTime != null ? EndTime : (_length > 0 ? _length : null);
 		return this;
 	}
 	
@@ -636,6 +643,7 @@ class FlxSound extends FlxBasic
 			
 		_time = StartTime;
 		_paused = false;
+		_completed = false;
 		_channel = _sound.play(_time, 0, _transform);
 		if (_channel != null)
 		{
@@ -658,10 +666,14 @@ class FlxSound extends FlxBasic
 	 */
 	function stopped(?_):Void
 	{
+		// update() 的 endTime 检测与 SoundChannel 的 SOUND_COMPLETE 可能先后到达，只处理一次。
+		if (_completed) return;
+		_completed = true;
+
 		if (onComplete != null)
 			onComplete();
 			
-		if (looped)
+		if (looped && exists)
 		{
 			cleanup(false);
 			play(false, loopTime, endTime);

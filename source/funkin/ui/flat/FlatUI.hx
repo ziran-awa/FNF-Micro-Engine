@@ -484,6 +484,50 @@ class FlatUI extends FlatTheme
   /** 已缩放到目标尺寸的图标帧，按「资源 + 尺寸」缓存。 */
   static var iconFrames:Map<String, FlxFrame> = new Map<String, FlxFrame>();
 
+  /** 运行时绘制的下拉箭头帧（按颜色/尺寸/线宽缓存）。 */
+  static var chevronFrames:Map<String, FlxFrame> = new Map<String, FlxFrame>();
+
+  /**
+   * 生成一枚平滑的「向下箭头」图标帧（替代 HaxeUI 默认的蓝色上下排序小箭头）。
+   * 直接画进透明 BitmapData，不依赖外部素材，Android / Windows 表现一致。
+   */
+  public static function chevronIcon(color:Int = 0xFFFFFF, size:Int = 18, thickness:Float = 2.2):Null<FlxFrame>
+  {
+    final cacheKey:String = '$color:$size:$thickness';
+    final cached:Null<FlxFrame> = chevronFrames.get(cacheKey);
+    if (cached != null && cached.frame != null) return cached;
+
+    try
+    {
+      if (size < 6) size = 6;
+      final bmp:BitmapData = new BitmapData(size, size, true, 0x00000000);
+      final shape:openfl.display.Shape = new openfl.display.Shape();
+      shape.graphics.lineStyle(thickness, 0xFF000000 | (color & 0xFFFFFF), 1.0, false);
+      shape.graphics.moveTo(Math.round(size * 0.24), Math.round(size * 0.38));
+      shape.graphics.lineTo(Math.round(size * 0.5), Math.round(size * 0.64));
+      shape.graphics.lineTo(Math.round(size * 0.76), Math.round(size * 0.38));
+      bmp.draw(shape);
+
+      final graphic:Null<FlxGraphic> = FlxG.bitmap.add(bmp, false, 'flatui-chevron:$cacheKey');
+      if (graphic == null || graphic.isDestroyed || graphic.bitmap == null) return null;
+      graphic.persist = true;
+      graphic.destroyOnNoUse = false;
+
+      final frame:FlxFrame = new FlxFrame(graphic);
+      frame.frame = FlxRect.get(0, 0, size, size);
+      frame.sourceSize.set(size, size);
+      if (frame.frame == null) return null;
+
+      chevronFrames.set(cacheKey, frame);
+      return frame;
+    }
+    catch (e:Dynamic)
+    {
+      trace(' WARNING '.warning() + '[FlatUI] 下拉箭头生成失败：$e');
+      return null;
+    }
+  }
+
   static function iconFrame(assetKey:String, size:Int):Null<FlxFrame>
   {
     final cacheKey:String = '$assetKey:$size';

@@ -48,7 +48,7 @@ class MobileOptions extends TreeMenuScreen
 				},
 				{
 					title: 'Classic Skin',
-					explanation: 'Uses the classic button artwork instead of NovaFlare\'s current touch style.',
+					explanation: 'Uses the classic button artwork instead of Micro Engine\'s current touch style.',
 					editor: Toggle('oldPadTexture', MobileSettingsRuntime.reloadPadGraphics)
 				}
 			]},

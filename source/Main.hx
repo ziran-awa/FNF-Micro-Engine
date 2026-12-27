@@ -80,6 +80,9 @@ class Main extends Sprite
     CrashHandler.initialize();
     CrashHandler.queryStatus();
 
+    // 安卓：在加载 mod / 资源前先确认手机根目录的存储权限，避免读不到根目录的 mod 与源码引擎资源。
+    funkin.system.MobileStorageAccess.ensureRootAccessBlocking();
+
     Lib.current.addChild(new Main());
   }
 
@@ -311,6 +314,20 @@ class Main extends Sprite
       // ignore if registration fails on some targets
     }
 
+    // ★ 缩放必须在 `Toolkit.init()` **之前**钉成 1。
+    //
+    // `autoScale = true` 时 `Toolkit.scale` 取 `dpi / 120`：桌面 DPI≈96 刚好是 1，
+    // 安卓手机 DPI 高，会算出 1.1 / 2 这类非整数倍。而 haxeui-flixel 里
+    // `TextDisplayImpl.validateStyle()` 用 `fontSize * Toolkit.scale` 定字号、
+    // `ComponentImpl.handleSize()` 用 `width * Toolkit.scale` 定控件像素尺寸，
+    // 布局坐标本身却不乘这个系数 —— 于是字号和控件都比布局大一圈，
+    // 表现为 FlatUI 所有页面的文字右侧被裁、居中文案右偏、滑条与数值错位。
+    //
+    // 关键点：`init()` 内部就会读一次 `Toolkit.scale` 并把 `_scaleX/_scaleY` 缓存下来，
+    // 之后再设 `autoScale = false` 已经晚了（缓存不会重算），所以必须先设再 init。
+    haxe.ui.Toolkit.autoScale = false;
+    haxe.ui.Toolkit.scale = 1;
+
     // Calling this before any HaxeUI components get used is important:
     // - It initializes the theme styles.
     // - It scans the class path and registers any HaxeUI components.
@@ -318,7 +335,9 @@ class Main extends Sprite
     // 主题跟设置走：暗色 `dark` / 亮色 `default`（haxeui-core 自带两套）。这里先按存档
     // 应用一次；存档尚未加载时会退回暗色，`InitState` 里还会再调一次 `applyThemePreference()`。
     funkin.ui.flat.FlatUI.applyThemePreference();
+    // 再钉一次：防止初始化过程中有代码把缓存的倍率重算回 DPI 值。
     haxe.ui.Toolkit.autoScale = false;
+    haxe.ui.Toolkit.scale = 1;
     // Don't focus on UI elements when they first appear.
     haxe.ui.focus.FocusManager.instance.autoFocus = false;
     funkin.input.Cursor.registerHaxeUICursors();

@@ -38,6 +38,7 @@ class FlatGalleryState extends FlatUIState
 
     var body:HBox = flatScaffold('平面 UI 预览', '返回 (ESC)', function() {
       // 回去也要有帘幕：进来的时候有，回去没有，玩家只会觉得「这个页面出得去回不来」。
+      OptionsState.prepareMobileEntry();
       FlatWipe.leaveTo(() -> new OptionsState());
     }, 250);
 
@@ -195,6 +196,10 @@ class FlatGalleryState extends FlatUIState
   {
     super.update(elapsed);
 
-    if (FlxG.keys.justPressed.ESCAPE) FlatWipe.leaveTo(() -> new OptionsState());
+    if (FlxG.keys.justPressed.ESCAPE)
+    {
+      OptionsState.prepareMobileEntry();
+      FlatWipe.leaveTo(() -> new OptionsState());
+    }
   }
 }

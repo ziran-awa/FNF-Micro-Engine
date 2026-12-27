@@ -121,6 +121,11 @@ class VirtualNavBar extends FlxSpriteGroup
     // 游戏内的音符判定区已经占了整个下半屏，再叠两个键会互相抢触摸；暂停也有专门的暂停键。
     if (Std.isOfType(state, funkin.play.PlayState)) return;
 
+    #if mobile
+    // 移动端设置页是竖屏 iOS 风格界面，自带顶部返回按钮；避免虚拟按键按横屏尺寸挂在竖屏上错位。
+    if (Std.isOfType(state, funkin.ui.options.OptionsState)) return;
+    #end
+
     var bar:VirtualNavBar = new VirtualNavBar();
     bar.ownerState = state;
 

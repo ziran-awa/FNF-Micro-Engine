@@ -137,6 +137,135 @@ class Song
 	}
 
 	static var _lastPath:String;
+
+	#if sys
+	/**
+	 * 选中歌曲时预读谱面 / 事件 JSON 的防抖时长（秒）。
+	 * 仿 source-nf / 前端的异步加载：Freeplay 快速连切歌时只读取最后停下来的那首。
+	 */
+	static inline var PREFETCH_DEBOUNCE:Float = 0.025;
+
+	/**
+	 * 预读进内存的谱面 / 事件 json 文本，键为 {@link normalizePath} 规范化后的路径。
+	 *
+	 * 后台线程只做文件 I/O（`File.getContent`），切回主线程后放入这里；
+	 * 主线程 `getChart` 解析时经 {@link readText} 命中，避免切歌 / 进歌时卡在磁盘读取上。
+	 * 每条内容读取一次后即丢弃，不长期占用大谱面的原始字符串。
+	 */
+	static var _preloadedTexts:Null<Map<String, String>> = null;
+
+	static var _prefetchTimer:Null<FlxTimer> = null;
+	static var _prefetchRequestId:Int = 0;
+
+	/** 规范化文件路径（统一 `/` 并转小写），让后台读盘与主线程解析的键能对上。 */
+	public static function normalizePath(path:String):String
+	{
+		if (path == null) return '';
+		return path.replace('\\', '/').toLowerCase();
+	}
+
+	/** 读取文本：命中预读缓存时直接返回内存内容，不再碰磁盘；未命中则照旧同步读文件 / 资源。 */
+	public static function readText(path:String):Null<String>
+	{
+		if (path == null) return null;
+		if (_preloadedTexts != null)
+		{
+			final key:String = normalizePath(path);
+			if (_preloadedTexts.exists(key))
+			{
+				final cached:String = _preloadedTexts.get(key);
+				_preloadedTexts.remove(key);
+				if (_preloadedTextsEmpty()) _preloadedTexts = null;
+				return cached;
+			}
+		}
+		#if MODS_ALLOWED
+		if (FileSystem.exists(path))
+			return File.getContent(path);
+		#end
+		return Assets.getText(path);
+	}
+
+	static function _preloadedTextsEmpty():Bool
+	{
+		if (_preloadedTexts == null) return true;
+		for (_ in _preloadedTexts.keys()) return false;
+		return true;
+	}
+
+	/** 清掉预读缓存并作废正在进行 / 排队的预读（离开 Freeplay 时调用，避免持有大谱面文本）。 */
+	public static function clearPreloadedTexts():Void
+	{
+		_prefetchRequestId++;
+		if (_prefetchTimer != null)
+		{
+			_prefetchTimer.cancel();
+			_prefetchTimer = null;
+		}
+		_preloadedTexts = null;
+	}
+
+	/**
+	 * 请求预读一首歌的谱面与事件 JSON（选中歌曲 / 切难度时调用）。
+	 *
+	 * 1. 主线程立刻算好路径（依赖 `Mods.currentModDirectory`，调用方需先切好当前模组）；
+	 * 2. 25ms 防抖：连切歌只保留最后一次请求；
+	 * 3. 后台线程读文件文本 → `MainLoop.runInMainThread` 切回主线程放入缓存；
+	 * 4. 真正 `loadFromJson` / `getChart` 时命中缓存；还没读完就退回同步读取（保证正确性）。
+	 */
+	public static function prefetch(jsonInput:String, ?folder:String):Void
+	{
+		if (jsonInput == null || jsonInput.length == 0) return;
+		if (folder == null) folder = jsonInput;
+
+		final formattedFolder:String = Paths.formatToSongPath(folder);
+		final formattedSong:String = Paths.formatToSongPath(jsonInput);
+		final chartPath:String = Paths.json('$formattedFolder/$formattedSong');
+		final eventsPath:String = Paths.json('$formattedFolder/events');
+
+		final paths:Array<String> = [];
+		if (chartPath != null) paths.push(chartPath);
+		if (eventsPath != null && eventsPath != chartPath) paths.push(eventsPath);
+
+		_prefetchRequestId++;
+		final requestId:Int = _prefetchRequestId;
+		if (_prefetchTimer != null)
+		{
+			_prefetchTimer.cancel();
+			_prefetchTimer = null;
+		}
+
+		_prefetchTimer = new FlxTimer().start(PREFETCH_DEBOUNCE, function(_)
+		{
+			_prefetchTimer = null;
+			final toRead:Array<String> = [];
+			for (path in paths)
+				if (FileSystem.exists(path)) toRead.push(path);
+			if (toRead.length == 0) return; // 打包资源（Assets.getText）不在这里读，主线程解析时兜底。
+
+			sys.thread.Thread.create(function()
+			{
+				final files:Map<String, String> = new Map<String, String>();
+				for (path in toRead)
+				{
+					try
+					{
+						final text:String = File.getContent(path);
+						if (text != null) files.set(normalizePath(path), text);
+					}
+					catch (e:Dynamic) {}
+				}
+
+				haxe.MainLoop.runInMainThread(function()
+				{
+					if (requestId != _prefetchRequestId) return; // 已经切到别的歌 / 离开了 Freeplay
+					_preloadedTexts = files;
+				});
+			});
+		});
+	}
+	#end
+
 	public static function getChart(jsonInput:String, ?folder:String):SwagSong
 	{
 		if(folder == null) folder = jsonInput;
@@ -146,12 +275,16 @@ class Song
 		var formattedSong:String = Paths.formatToSongPath(jsonInput);
 		_lastPath = Paths.json('$formattedFolder/$formattedSong');
 
+		#if sys
+		rawData = readText(_lastPath);
+		#else
 		#if MODS_ALLOWED
 		if(FileSystem.exists(_lastPath))
 			rawData = File.getContent(_lastPath);
 		else
 		#end
 			rawData = Assets.getText(_lastPath);
+		#end
 
 		return rawData != null ? parseJSON(rawData, jsonInput) : null;
 	}

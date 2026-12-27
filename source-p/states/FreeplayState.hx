@@ -508,6 +508,20 @@ class FreeplayState extends MusicBeatState
 		positionHighscore();
 		missingText.visible = false;
 		missingTextBG.visible = false;
+
+		prefetchCurrentSong();
+	}
+
+	/**
+	 * 选中歌曲 / 切换难度后预读谱面 JSON（后台线程读盘 → 主线程解析）。
+	 * 此时 `Mods.currentModDirectory` 已切到当前歌曲所属模组，路径与进歌时一致。
+	 */
+	function prefetchCurrentSong():Void
+	{
+		if (curSelected < 0 || curSelected >= songs.length || curDifficulty < 0) return;
+		var songLowercase:String = Paths.formatToSongPath(songs[curSelected].songName);
+		var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
+		Song.prefetch(poop, songLowercase);
 	}
 
 	function changeSelection(change:Int = 0, playSound:Bool = true)
@@ -599,6 +613,7 @@ class FreeplayState extends MusicBeatState
 
 	override function destroy():Void
 	{
+		Song.clearPreloadedTexts();
 		super.destroy();
 
 		FlxG.autoPause = ClientPrefs.data.autoPause;

@@ -8,6 +8,9 @@ import haxe.io.Path;
 
 #if sys
 import sys.FileSystem;
+import sys.io.File;
+import sys.thread.Thread;
+import flixel.util.FlxTimer;
 #end
 
 using StringTools;
@@ -47,6 +50,162 @@ enum abstract ChartFormat(Int) {
 class Chart {
 	public static final version:String = "1.6.0";
 
+	#if sys
+	/**
+	 * 选中歌曲时预取谱面 / meta / events 文本的防抖时长（秒）。
+	 * 仿 source-nf / 前端的异步加载：Freeplay 快速连切歌时只读最后停下来的那首。
+	 */
+	static inline final PREFETCH_DEBOUNCE:Float = 0.025;
+
+	/**
+	 * 预读进内存的歌曲 json 文本，键为 {@link normalizePath} 规范化后的路径。
+	 *
+	 * 后台线程只做文件 I/O（`File.getContent`），切回主线程后放入这里；
+	 * `parse` / `loadChartMeta` / `loadEventsJson` 解析时经 {@link readText} 命中，
+	 * 避免主线程卡在读盘上。每条内容读取一次后即丢弃，不长期占用原始字符串。
+	 */
+	static var _preloadedTexts:Null<Map<String, String>> = null;
+
+	static var _prefetchTimer:Null<FlxTimer> = null;
+	static var _prefetchRequestId:Int = 0;
+
+	/** 规范化文件路径（统一 `/` 并转小写），让后台读盘与主线程解析的键能对上。 */
+	public static function normalizePath(path:String):String {
+		if (path == null) return '';
+		return path.replace('\\', '/').toLowerCase();
+	}
+
+	/** 读取歌曲文本：命中预读缓存时直接返回内存内容，不再碰资源库 / 磁盘；否则照旧同步读取。 */
+	public static function readText(path:String):Null<String> {
+		if (path == null) return null;
+		if (_preloadedTexts != null) {
+			final key:String = normalizePath(path);
+			if (_preloadedTexts.exists(key)) {
+				final cached:String = _preloadedTexts.get(key);
+				_preloadedTexts.remove(key);
+				if (_preloadedTextsEmpty()) _preloadedTexts = null;
+				return cached;
+			}
+		}
+		return Assets.getText(path);
+	}
+
+	static function _preloadedTextsEmpty():Bool {
+		if (_preloadedTexts == null) return true;
+		for (_ in _preloadedTexts.keys()) return false;
+		return true;
+	}
+
+	/** 清掉预读缓存并作废正在排队 / 进行的预读（离开 Freeplay 时调用，避免持有大谱面文本）。 */
+	public static function clearPreloadedTexts():Void {
+		_prefetchRequestId++;
+		if (_prefetchTimer != null) {
+			_prefetchTimer.cancel();
+			_prefetchTimer = null;
+		}
+		_preloadedTexts = null;
+	}
+
+	/** 构造 `assets/...` 资源路径；assetsTree 尚未建立时退化为纯字符串（Windows 同 `Paths.file`）。 */
+	static function contentPath(rel:String):String {
+		#if (sys && !windows)
+		if (Paths.assetsTree == null) return 'assets/$rel';
+		#end
+		return Paths.file(rel);
+	}
+
+	/** 主线程把 CNE 资源路径解析成真实文件路径（后台线程只做纯 File.getContent，不碰资源库缓存）。 */
+	static function resolveRealPath(path:String, ?extraContentRoot:String):Null<String> {
+		if (path == null) return null;
+		try {
+			if (extraContentRoot != null && extraContentRoot.length > 0) {
+				var rel:String = path.replace('\\', '/');
+				if (rel.startsWith('assets/')) rel = rel.substr(7);
+				final root:String = extraContentRoot.endsWith('/') ? extraContentRoot : extraContentRoot + '/';
+				final candidate:String = root + rel;
+				if (FileSystem.exists(candidate) && !FileSystem.isDirectory(candidate)) return candidate;
+			}
+			final tree = Paths.assetsTree;
+			if (tree != null) {
+				var id:String = path.replace('\\', '/');
+				if (!id.startsWith('assets/')) id = 'assets/$id';
+				for (lib in tree.libraries) {
+					final clean = codename.funkin.backend.assets.AssetsLibraryList.getCleanLibrary(lib);
+					if (clean is codename.funkin.backend.assets.ModsFolderLibrary) {
+						final fsPath:Null<String> = cast(clean, codename.funkin.backend.assets.ModsFolderLibrary).getPath(id);
+						if (fsPath != null && FileSystem.exists(fsPath) && !FileSystem.isDirectory(fsPath)) return fsPath;
+					}
+				}
+			}
+			if (FileSystem.exists(path) && !FileSystem.isDirectory(path)) return path;
+		} catch (e:Dynamic) {}
+		return null;
+	}
+
+	/**
+	 * 请求预取一首歌 `Chart.parse` 会读的文件（谱面 / events / meta 候选）。
+	 *
+	 * 1. 主线程立刻按 `Paths` 算出候选路径并解析真实文件位置；
+	 * 2. 25ms 防抖：连切歌只保留最后一次请求；
+	 * 3. 后台线程只读文件文本 → `MainLoop.runInMainThread` 切回主线程放入缓存；
+	 * 4. 真正 `Chart.parse` 时命中缓存；还没读完就退回原来的同步读取（保证正确性）。
+	 *
+	 * @param extraContentRoot 额外探测的模组根目录（前端 Freeplay 预取时该模组可能还不是当前加载模组）。
+	 */
+	public static function prefetch(songName:String, ?difficulty:String, ?variant:String, ?extraContentRoot:String):Void {
+		if (songName == null || songName.length == 0) return;
+		if (difficulty == null) difficulty = Flags.DEFAULT_DIFFICULTY;
+		#if (sys && !windows)
+		if (Paths.assetsTree == null && (extraContentRoot == null || extraContentRoot.length == 0)) return;
+		#end
+
+		final variantPart:String = variant != null && variant != '' ? '$variant/' : '';
+		final variantSuffix:String = variant != null && variant != '' ? '-$variant' : '';
+		final candidates:Array<String> = [
+			contentPath('songs/$songName/charts/$variantPart$difficulty.json'),
+			contentPath('songs/$songName/events$variantSuffix.json'),
+			contentPath('songs/$songName/meta.json'),
+			contentPath('songs/$songName/meta-$difficulty.json')
+		];
+		if (variant != null && variant != '') {
+			candidates.push(contentPath('songs/$songName/meta-$variant.json'));
+			candidates.push(contentPath('songs/$songName/meta-$variant-$difficulty.json'));
+		}
+
+		final reads:Array<Array<String>> = [];
+		for (candidate in candidates) {
+			if (candidate == null) continue;
+			final real:String = resolveRealPath(candidate, extraContentRoot);
+			if (real != null) reads.push([normalizePath(candidate), real]);
+		}
+		if (reads.length == 0) return; // 压缩包 / 资源库里的资源读不到真实文件：主线程解析时同步兜底。
+
+		_prefetchRequestId++;
+		final requestId:Int = _prefetchRequestId;
+		if (_prefetchTimer != null) {
+			_prefetchTimer.cancel();
+			_prefetchTimer = null;
+		}
+		_prefetchTimer = new FlxTimer().start(PREFETCH_DEBOUNCE, function(_) {
+			_prefetchTimer = null;
+			final toRead = reads;
+			Thread.create(function() {
+				final files:Map<String, String> = new Map<String, String>();
+				for (item in toRead) {
+					try {
+						final text:String = File.getContent(item[1]);
+						if (text != null) files.set(item[0], text);
+					} catch (e:Dynamic) {}
+				}
+				haxe.MainLoop.runInMainThread(function() {
+					if (requestId != _prefetchRequestId) return; // 已经切到别的歌 / 离开了 Freeplay
+					_preloadedTexts = files;
+				});
+			});
+		});
+	}
+	#end
+
 	public static function cleanSongData(data:Dynamic):Dynamic {
 		if (Reflect.hasField(data, "song")) {
 			var field:Dynamic = Reflect.field(data, "song");
@@ -77,7 +236,7 @@ class Chart {
 		var data:Array<ChartEvent> = null;
 		if (Assets.exists(path)) {
 			try {
-				data = Json.parse(Assets.getText(path)).events;
+				data = Json.parse(readText(path)).events;
 				for (event in data) event.global = true;
 			} catch(e) Logs.trace('Failed to load song event data for ${songName} ($path): ${Std.string(e)}', ERROR);
 		}
@@ -116,7 +275,7 @@ class Chart {
 		for (path in variantPaths.concat(defaultPaths)) if (Assets.exists(path)) {
 			fromMods = Paths.assetsTree.existsSpecific(path, "TEXT", MODS);
 			try {
-				var tempData = Json.parse(Assets.getText(path));
+				var tempData = Json.parse(readText(path));
 				tempData.color = CoolUtil.getColorFromDynamic(tempData.color).getDefault(Flags.DEFAULT_COLOR);
 				data = tempData;
 			} catch(e) Logs.trace('Failed to load song metadata for $songName ($path): ${Std.string(e)}', ERROR);
@@ -189,7 +348,7 @@ class Chart {
 		}
 		var data:Dynamic = null;
 		if (valid) {
-			try data = Json.parse(Assets.getText(chartPath))
+			try data = Json.parse(readText(chartPath))
 			catch(e) Logs.trace('Could not parse chart for song $namePrint: ${Std.string(e)}', ERROR, RED);
 		}
 

@@ -69,7 +69,9 @@ class Mods
 		if(defaultDirectory == null) defaultDirectory = Paths.getSharedPath();
 		defaultDirectory = defaultDirectory.trim();
 		if(!defaultDirectory.endsWith('/')) defaultDirectory += '/';
-		if(!defaultDirectory.startsWith('assets/')) defaultDirectory = 'assets/$defaultDirectory';
+		// 允许传入绝对路径（移动端 Psych 的 assets 根目录是绝对路径）。
+		if(!defaultDirectory.startsWith('assets/') && !defaultDirectory.startsWith('/') && !defaultDirectory.contains(':/'))
+			defaultDirectory = 'assets/$defaultDirectory';
 
 		var mergedList:Array<String> = [];
 		var paths:Array<String> = directoriesWithFile(defaultDirectory, path);

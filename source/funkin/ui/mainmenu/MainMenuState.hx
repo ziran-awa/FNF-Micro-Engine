@@ -438,6 +438,7 @@ class MainMenuState extends MusicBeatState
     // 列表里就把它藏起来了，两边菜单项数量对不上）。
     createMenuItem('options', 'mainmenu/options', function()
     {
+      funkin.ui.options.OptionsState.prepareMobileEntry();
       startExitState(() -> new funkin.ui.options.OptionsState());
     });
 
@@ -1372,6 +1373,30 @@ class MainMenuState extends MusicBeatState
       callback: function() startExitState(() -> new funkin.ui.cncredits.Creditscn())
     });
 
+    // 直接进入 Psych / Codename 源码界面：预加载后端后在当前界面上覆盖过渡，不必先改全局引擎重启。
+    if (funkin.system.PsychSourceRuntime.canOpenSourceMenu())
+    {
+      list.push({
+        icon: 'themes',
+        label: '进入 Psych Source 界面',
+        callback: function()
+        {
+          funkin.system.PsychSourceRuntime.openSourceMenu(() -> new funkin.ui.mainmenu.MainMenuState());
+        }
+      });
+    }
+    if (funkin.system.CneRuntime.canOpenSourceMenu())
+    {
+      list.push({
+        icon: 'mods',
+        label: '进入 Codename Source 界面',
+        callback: function()
+        {
+          funkin.system.CneRuntime.openSourceMenu(() -> new funkin.ui.mainmenu.MainMenuState());
+        }
+      });
+    }
+
     return list;
   }
 
@@ -1849,6 +1874,7 @@ class MainMenuState extends MusicBeatState
   function goOptions():Void
   {
     trace("OPTIONS: Interact complete.");
+    funkin.ui.options.OptionsState.prepareMobileEntry();
     startExitState(() -> new funkin.ui.options.OptionsState());
   }
 

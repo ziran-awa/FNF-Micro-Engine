@@ -519,6 +519,14 @@ class NotesColorSubState extends MusicBeatSubstate
 	function centerHexTypeLine()
 	{
 		//trace(hexTypeNum);
+		if (alphabetHex.letters.length == 0)
+		{
+			// Alphabet 已改为 MiSans FlxText：按大致字宽定位十六进制编辑光标。
+			final step:Float = 24;
+			hexTypeLine.x = alphabetHex.x + step * hexTypeNum + hexTypeLine.width;
+			hexTypeVisibleTimer = 0;
+			return;
+		}
 		if(hexTypeNum > 0)
 		{
 			var letter = alphabetHex.letters[hexTypeNum-1];

@@ -921,7 +921,7 @@ class FunkinPreloader extends FlxBasePreloader
    */
   function buildBootSteps():Array<BootStep>
   {
-    return [{
+    final steps:Array<BootStep> = [{
       label: L10n.t('preload.ui_加载存档_3e4afb'),
       run: function()
       {
@@ -999,6 +999,20 @@ class FunkinPreloader extends FlxBasePreloader
         ModuleHandler.callOnCreate();
       }
     },];
+
+    #if android
+    // 把 APK 里打包好的 Psych / CodeName 资源释放到 mods 同级的共享目录，供移动端源码引擎读取。
+    steps.insert(2, {
+      label: '准备 Psych / Codename 资源',
+      run: function()
+      {
+        funkin.system.MobileSourceAssets.ensureAll();
+        funkin.system.EngineMode.detect(true);
+      }
+    });
+    #end
+
+    return steps;
   }
 
   #if FEATURE_TOUCH_HERE_TO_PLAY

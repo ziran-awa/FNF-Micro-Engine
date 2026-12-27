@@ -13,6 +13,7 @@ import funkin.data.character.CharacterData.CharacterRenderType;
 import funkin.data.song.ChartEngine;
 import funkin.data.song.SongData.SongChartData;
 import funkin.data.song.SongData.SongMetadata;
+import funkin.data.song.SongData.SongTimeChange;
 import funkin.data.song.importer.FNFLegacyData;
 import funkin.data.song.importer.FNFLegacyData.PsychChartEvent;
 import funkin.data.song.importer.FNFLegacyImporter;
@@ -1092,7 +1093,8 @@ class PsychModHandler
 
     try
     {
-      var contents:String = sys.io.File.getContent(chartPath);
+      var contents:Null<String> = PsychJson.readText(chartPath);
+      if (contents == null) return null;
 
       // Older Psych charts wrap the song in a `song` object, but some ship the fields at the top
       // level with `song` holding the song's *name*. `FNFLegacyData` only understands the wrapped
@@ -1105,6 +1107,101 @@ class PsychModHandler
     catch (e:Dynamic)
     {
       trace(' WARNING '.warning() + '[PsychModHandler] Could not read Psych chart "$chartPath": $e');
+      return null;
+    }
+  }
+
+  /**
+   * 收集构建一首 Psych/Codename 歌需要读的 json 文件路径（只做存在性探测，不读内容）。
+   *
+   * 供 Freeplay 的异步加载使用：主线程先算出路径清单，后台线程 `File.getContent`
+   * 把内容读成字符串，再切回主线程构建 `Song`（见 `buildSongWithPreloaded`）。
+   */
+  public static function collectSongFilePaths(id:String):Array<String>
+  {
+    var paths:Array<String> = [];
+    #if sys
+    var entry:Null<PsychSong> = psychSongs.get(id);
+    if (entry == null) return paths;
+
+    final seen:Map<String, Bool> = [];
+    function add(path:String):Void
+    {
+      if (path == null || seen.exists(path)) return;
+      if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) return;
+      seen.set(path, true);
+      paths.push(path);
+    }
+
+    for (chart in entry.charts)
+    {
+      if (chart == null || chart.path == null) continue;
+      add(chart.path);
+
+      final variant:Null<String> = chart.variant;
+      final dirs:Array<String> = [];
+      var dir:String = haxe.io.Path.directory(chart.path);
+      for (_ in 0...3)
+      {
+        if (dir == null || dir.length == 0 || dirs.contains(dir)) break;
+        dirs.push(dir);
+        final parent:String = haxe.io.Path.directory(dir);
+        if (parent == dir) break;
+        dir = parent;
+      }
+
+      for (folder in dirs)
+      {
+        if (variant != null && variant.length > 0) add(haxe.io.Path.join([folder, 'events-$variant.json']));
+        add(haxe.io.Path.join([folder, 'events.json']));
+        if (variant != null && variant.length > 0) add(haxe.io.Path.join([folder, 'meta-$variant.json']));
+        add(haxe.io.Path.join([folder, 'meta.json']));
+      }
+    }
+
+    // 曲师元数据（`data/<song>/<song>-metadata.json` / `metadata.json`）走大小写不敏感解析，
+    // 在派发后台线程前先在主线程上解析成真实路径。
+    for (fileName in ['${entry.name}-metadata.json', 'metadata.json'])
+    {
+      final path:Null<String> = modFilePath(entry.modFolder, 'data/${entry.name}/$fileName');
+      if (path != null) add(path);
+    }
+    #end
+    return paths;
+  }
+
+  /** 后台线程：把清单里的文件读成字符串（键用 `PsychJson.normalizePath`）。 */
+  public static function readSongFileTexts(paths:Array<String>):Map<String, String>
+  {
+    final files:Map<String, String> = new Map<String, String>();
+    #if sys
+    for (path in paths)
+    {
+      try
+      {
+        files.set(PsychJson.normalizePath(path), sys.io.File.getContent(path));
+      }
+      catch (e:Dynamic) {}
+    }
+    #end
+    return files;
+  }
+
+  /**
+   * 用后台线程预读好的文件内容构建一首 Psych/Codename 歌。
+   *
+   * 真正的解析/构建仍在主线程执行（与 source-nf 的 BackendThread 读盘 + MainLoop.runInMainThread
+   * 解析一致），读盘这一步被挪到了后台。
+   */
+  public static function buildSongWithPreloaded(id:String, files:Map<String, String>):Null<Song>
+  {
+    try
+    {
+      return PsychJson.withPreloadedFiles(files, () -> buildSong(id));
+    }
+    catch (e:Dynamic)
+    {
+      trace(' WARNING '.warning() + '[PsychModHandler] Could not build Psych song "$id": $e');
       return null;
     }
   }
@@ -1175,7 +1272,7 @@ class PsychModHandler
     #if sys
     try
     {
-      var raw:Dynamic = PsychJson.parse(sys.io.File.getContent(eventsPath));
+      var raw:Dynamic = PsychJson.parse(PsychJson.readText(eventsPath));
       if (raw == null) return null;
 
       var songField:Dynamic = Reflect.field(raw, 'song');
@@ -1917,7 +2014,7 @@ class PsychModHandler
 
     try
     {
-      var raw:Null<Dynamic> = PsychJson.parse(sys.io.File.getContent(chartPath));
+      var raw:Null<Dynamic> = PsychJson.parse(PsychJson.readText(chartPath));
       if (raw == null) return '';
 
       // Charts are either `{"song": {...}}` or carry the fields at the top level.
@@ -1944,6 +2041,78 @@ class PsychModHandler
     #else
     return '';
     #end
+  }
+
+  /**
+   * 构建一首 Psych/Codename 歌的轻量外壳：只读周目/`meta.json`，**不解析谱面 JSON**。
+   *
+   * Freeplay 的歌曲列表、筛选、难度/变体下拉只需要这些信息。真正的谱面在选中这首歌时
+   * 由 Freeplay 异步加载（`FreeplayState.schedulePsychSongLoad`），加载完成后替换注册表里的
+   * 外壳并刷新详情面板 —— 与 source-nf 的 Freeplay 延迟读取谱面一致。
+   *
+   * 外壳里谱面相关字段（角色、舞台、bpm、charter 等）暂用默认值，等异步加载完成补齐。
+   */
+  public static function buildSongShell(id:String):Null<Song>
+  {
+    var entry:Null<PsychSong> = psychSongs.get(id);
+    if (entry == null || entry.charts.length == 0) return null;
+
+    final isCodename:Bool = ModRegistry.isCodename(entry.modFolder);
+    final songMeta:Null<Dynamic> = isCodename ? CodenameModHandler.readSongMeta(entry.modFolder, entry.name) : null;
+    final psychArtist:Null<String> = isCodename ? null : readPsychSongArtist(entry.modFolder, entry.name, null);
+
+    // 与 buildSong() 相同的分组顺序：默认变体排第一，其余按谱面里出现的顺序。
+    final variationOrder:Array<String> = [Constants.DEFAULT_VARIATION];
+    final grouped:Map<String, Array<PsychSongChart>> = [];
+    grouped.set(Constants.DEFAULT_VARIATION, []);
+
+    for (chart in entry.charts)
+    {
+      final variation:String = (chart.variant == null || chart.variant.length == 0) ? Constants.DEFAULT_VARIATION : chart.variant;
+      if (!grouped.exists(variation))
+      {
+        grouped.set(variation, []);
+        variationOrder.push(variation);
+      }
+      final list:Null<Array<PsychSongChart>> = grouped.get(variation);
+      if (list != null) list.push(chart);
+    }
+
+    final metadatas:Array<SongMetadata> = [];
+    for (variation in variationOrder)
+    {
+      final series:Null<Array<PsychSongChart>> = grouped.get(variation);
+      if (series == null || series.length == 0) continue;
+
+      final variationMeta:Null<Dynamic> = (isCodename && variation != Constants.DEFAULT_VARIATION)
+        ? CodenameModHandler.readSongMeta(entry.modFolder, entry.name, variation) : songMeta;
+      final displayName:Null<String> = CodenameModHandler.metaString(variationMeta, 'displayName');
+      final codenameArtist:Null<String> = CodenameModHandler.metaString(variationMeta, 'artist');
+      final artist:String = (codenameArtist != null && codenameArtist.length > 0)
+        ? codenameArtist : ((psychArtist != null && psychArtist.length > 0) ? psychArtist : Song.DEFAULT_ARTIST);
+
+      final metadata:SongMetadata = new SongMetadata((displayName != null && displayName.length > 0) ? displayName : entry.name,
+        artist, null, variation);
+      metadata.generatedBy = (isCodename ? 'Codename Engine mod (' : 'Psych Engine mod (') + '${entry.modFolder})';
+
+      final difficulties:Array<String> = [];
+      for (chart in series)
+      {
+        if (chart.name != null && chart.name.length > 0 && !difficulties.contains(chart.name)) difficulties.push(chart.name);
+      }
+      metadata.playData.difficulties = difficulties;
+
+      // Codename 的 meta.json 带 bpm；Psych 的谱面 bpm 只能等谱面 JSON 解析出来后再补。
+      final bpm:Float = readFloat(variationMeta, 'bpm', 100);
+      if (bpm > 0) metadata.timeChanges = [new SongTimeChange(0, bpm)];
+
+      metadatas.push(metadata);
+    }
+
+    if (metadatas.length == 0) return null;
+
+    final built:Song = Song.buildRaw(id, metadatas, Constants.DEFAULT_VARIATION, new Map<String, SongChartData>(), false, false);
+    return built;
   }
 
   /**
@@ -2693,7 +2862,7 @@ class PsychModHandler
 
       try
       {
-        final raw:Null<Dynamic> = PsychJson.parse(sys.io.File.getContent(path));
+        final raw:Null<Dynamic> = PsychJson.parse(PsychJson.readText(path));
         if (raw == null) continue;
 
         for (field in ['artist', 'songArtist', 'songAuthor', 'author'])

@@ -125,7 +125,7 @@ final class TranslationUtil
 	 * If `id` is `null` then it's gonna search using `defString`.
 	 */
 	public static inline function get(?id:String, ?params:Array<Dynamic>, ?def:String):String
-		return getRaw(id, def).format(params);
+		return funkin.system.SourceChinese.translateCne(id, getRaw(id, def).format(params));
 
 	public static inline function translate(?id:String, ?params:Array<Dynamic>, ?def:String):String
 		return get(id, params, def);
