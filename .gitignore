@@ -53,3 +53,8 @@ _basegame_backup/
 .trae/
 .workbuddy/
 .vscode/
+
+# 本地笔记、日志与备份文件（不随仓库上传）
+/memory.md
+*.log
+*.bak
