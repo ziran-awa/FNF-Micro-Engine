@@ -85,6 +85,7 @@ class OptionsState extends FlatUIState
   // ---- UI 引用 ----
   var pageContainer:Box;
   var sidebarButtons:Map<String, FlatNavItem> = [];
+  var sidebarOrder:Array<String> = [];
   var currentPageId:String = '';
 
   /**
@@ -219,6 +220,8 @@ class OptionsState extends FlatUIState
   var mobileCanvasWidth:Int = 0;
   var mobileCanvasHeight:Int = 0;
   var mobileBgScrim:Null<FlxSprite> = null;
+  var mobileWaitBg:Null<FlxSprite> = null;
+  var mobileWaitAccent:Null<FlxSprite> = null;
   var mobileWaitText:Null<FlxText> = null;
   var mobileRootPage:Bool = true;
   var mobileTitleLabel:Null<Label> = null;
@@ -1110,6 +1113,7 @@ class OptionsState extends FlatUIState
     };
     if (sidebarScroll != null) sidebarScroll.addRow(item);
     sidebarButtons.set(id, item);
+    if (sidebarOrder.indexOf(id) < 0) sidebarOrder.push(id);
   }
 
   /**
@@ -1276,6 +1280,9 @@ class OptionsState extends FlatUIState
   {
     if (mobileLayout) funkin.mobile.util.MobileOrientation.setPortrait(false);
     suppressDropDownFx = true;
+    // 还开着确认框就直接离开设置页：先正常关掉它（清掉按钮动效并移除 overlay），
+    // 别让入场淡入补间在销毁后还往已销毁的组件上写 alpha。
+    closeConfirm();
     cancelRowFadeTweens();
     listenSearchText(false);
     FlatTip.suppressTooltip = false;
@@ -1374,7 +1381,11 @@ class OptionsState extends FlatUIState
 
     if (animateSwitch)
     {
-      animatePageRowsIn(1);
+      // 桌面也按侧栏先后顺序给方向：往下切分类从右滑入，往回切从左滑入（原来恒传 1）。
+      final fromIdx:Int = sidebarOrder.indexOf(previousPageId);
+      final toIdx:Int = sidebarOrder.indexOf(id);
+      final direction:Int = (fromIdx >= 0 && toIdx >= 0 && toIdx < fromIdx) ? -1 : 1;
+      animatePageRowsIn(direction);
     }
     else
     {
@@ -1405,11 +1416,15 @@ class OptionsState extends FlatUIState
     for (fx in buttonFxTweens)
     {
       if (fx.tween != null && fx.tween.active) fx.tween.cancel();
-      if (fx.target != null)
+      if (fx.target == null) continue;
+      // 目标可能已经被 HaxeUI 销毁（例如确认框关闭时把「确定/取消」按钮连同 overlay 一起
+      // `removeComponent` 掉了）：销毁后 `_surface` 为空，再写 alpha 会空引用崩溃。
+      try
       {
         fx.target.alpha = 1;
         fx.target.y = fx.baseY;
       }
+      catch (e:Dynamic) {}
     }
     buttonFxTweens = [];
 
@@ -1481,6 +1496,28 @@ class OptionsState extends FlatUIState
    * - 松开：backOut 回弹到原位。
    * 用 alpha + y（FlxSpriteGroup 子位移）实现，不触碰 HaxeUI 的布局尺寸，避免命中框漂移。
    */
+  /**
+   * HaxeUI 组件是否仍然存活（未销毁）。
+   *
+   * 确认框/整页重建会把按钮连同 HaxeUI 后端 surface 一起销毁，但 `MouseHelper` 的悬停目标
+   * 仍可能短暂指向这个已销毁组件、下一帧补发 MOUSE_OUT 给它；事件监听若再建 FlxTween 写
+   * alpha/y，`VarTween.update` 就会打在 `_surface == null` 的组件上空引用崩溃。
+   */
+  static function isComponentAlive(c:Null<Component>):Bool
+  {
+    if (c == null) return false;
+    try
+    {
+      final impl:haxe.ui.backend.ComponentImpl = cast c;
+      final surface:Null<FlxSprite> = @:privateAccess impl._surface;
+      return surface != null;
+    }
+    catch (e:Dynamic)
+    {
+      return false;
+    }
+  }
+
   function attachPressFx(component:Component, pressAlpha:Float = 0.68, hoverAlpha:Float = 0.93):Void
   {
     if (component == null) return;
@@ -1511,6 +1548,8 @@ class OptionsState extends FlatUIState
 
     function toAlpha(target:Float, duration:Float, ease:Float->Float):Void
     {
+      // 组件已销毁就别再建补间（见 isComponentAlive 注释）。
+      if (!isComponentAlive(component)) return;
       if (alphaTween != null)
       {
         if (alphaTween.active) alphaTween.cancel();
@@ -1528,6 +1567,7 @@ class OptionsState extends FlatUIState
 
     function toY(target:Float, duration:Float, ease:Float->Float):Void
     {
+      if (!isComponentAlive(component)) return;
       if (moveTween != null)
       {
         if (moveTween.active) moveTween.cancel();
@@ -2160,13 +2200,50 @@ class OptionsState extends FlatUIState
   {
     mobileLeaveElapsed = 0;
     funkin.mobile.util.MobileOrientation.setPortrait(false);
+
+    // 恢复横屏期间逻辑画布尺寸在变：先铺一块全屏实色遮板把半旋转的 UI 挡住，
+    // 只留居中的提示文字与进度条，不再让文字裸奔在错位的界面上。
+    if (mobileWaitBg == null)
+    {
+      mobileWaitBg = new FlxSprite().makeGraphic(4, 4, 0xFF10131E);
+      mobileWaitBg.scrollFactor.set();
+      add(mobileWaitBg);
+    }
     if (mobileWaitText == null)
     {
       mobileWaitText = new FlxText(0, 0, FlxG.width, '正在恢复横屏…', 28);
       mobileWaitText.setFormat(Paths.UI_FONT_PATH, 28, 0xFFFFFFFF, CENTER, FlxColor.TRANSPARENT);
-      mobileWaitText.screenCenter();
       mobileWaitText.scrollFactor.set();
       add(mobileWaitText);
+    }
+    if (mobileWaitAccent == null)
+    {
+      mobileWaitAccent = new FlxSprite().makeGraphic(180, 4, 0xFF5AD2FF);
+      mobileWaitAccent.scrollFactor.set();
+      add(mobileWaitAccent);
+    }
+    updateMobileLeaveOverlay();
+  }
+
+  function updateMobileLeaveOverlay():Void
+  {
+    if (mobileWaitBg != null)
+    {
+      mobileWaitBg.setGraphicSize(Std.int(FlxG.width) + 8, Std.int(FlxG.height) + 8);
+      mobileWaitBg.updateHitbox();
+      mobileWaitBg.x = -4;
+      mobileWaitBg.y = -4;
+    }
+    if (mobileWaitText != null)
+    {
+      mobileWaitText.fieldWidth = Std.int(FlxG.width);
+      mobileWaitText.screenCenter();
+    }
+    if (mobileWaitAccent != null)
+    {
+      mobileWaitAccent.x = (FlxG.width - mobileWaitAccent.width) * 0.5;
+      mobileWaitAccent.y = FlxG.height * 0.5 + 36;
+      mobileWaitAccent.alpha = 0.55 + 0.45 * Math.sin(mobileLeaveElapsed * 10);
     }
   }
 
@@ -2767,7 +2844,7 @@ class OptionsState extends FlatUIState
   }
 
   function addEnumRow(page:Component, name:String, desc:String, options:Array<
-    {label:String, value:Dynamic}>, currentIndex:Int, setter:Dynamic->Void):Void
+    {label:String, value:Dynamic}>, currentIndex:Int, setter:Dynamic->Void, ?gate:Dynamic->(Bool->Void)->Void):Void
   {
     var dropDown:DropDown = new DropDown();
     applyFont(dropDown);
@@ -2837,14 +2914,38 @@ class OptionsState extends FlatUIState
     // `onChange` 赋值之前设的，事件却可能延后一帧才来）。对「主题」这种带副作用的 setter
     // 来说，这一下就等于「刚打开图形页就被 resetState 弹回偏好设置」——也就是"进不去"。
     var lastIndex:Int = currentIndex;
+    var syncingIndex:Bool = false;
 
     dropDown.onChange = function(_:UIEvent)
     {
+      if (syncingIndex) return;
       final index:Int = dropDown.selectedIndex;
       if (index < 0 || index >= options.length) return;
       if (index == lastIndex) return;
-      lastIndex = index;
-      setter(options[index].value);
+      if (gate != null)
+      {
+        // 需要二次确认的行（例如切换全局引擎源）：取消时把下拉框选中原样退回，不让 UI 与配置错位。
+        final prev:Int = lastIndex;
+        gate(options[index].value, function(accepted:Bool):Void
+        {
+          if (accepted)
+          {
+            lastIndex = index;
+          }
+          else
+          {
+            syncingIndex = true;
+            dropDown.selectedIndex = prev;
+            lastIndex = prev;
+            syncingIndex = false;
+          }
+        });
+      }
+      else
+      {
+        lastIndex = index;
+        setter(options[index].value);
+      }
     };
     if (currentIndex >= 0 && currentIndex < options.length)
     {
@@ -2886,6 +2987,43 @@ class OptionsState extends FlatUIState
     addPageRow(makeRow(labelText, descText, host));
   }
 
+  static function engineLabelOf(mode:String):String
+  {
+    return switch (mode)
+    {
+      case 'codename': L10n.t('options.ui_Codename引擎_7a1c65');
+      case 'psychsource': L10n.t('options.ui_Psych源码引擎_4b9e27');
+      default: L10n.t('options.ui_本体引擎_3d7e42');
+    };
+  }
+
+  /**
+   * 切换全局引擎源（无需重启进程，无遮罩直接生效）：
+   * 写 `chain.json` + 内存 `preferredMode` + 恢复前端运行环境 → 重建当前设置页（刷新「全局引擎」下拉框）。
+   * 用 `preUpdate` 延后一帧执行，避免在 HaxeUI 确认框/下拉的事件回调栈里销毁并重建页面组件。
+   */
+  function runSourceModeSwitch(mode:String):Void
+  {
+    FlxG.signals.preUpdate.addOnce(function():Void
+    {
+      try
+      {
+        funkin.system.EngineMode.requestMode(mode, true);
+        Save.instance.flush();
+      }
+      catch (e:Dynamic)
+      {
+        trace('[OptionsState] Engine mode switch failed: $e');
+      }
+
+      try funkin.system.PsychSourceRuntime.restoreFrontend() catch (e:Dynamic) {}
+      try funkin.system.CneRuntime.restoreFrontend() catch (e:Dynamic) {}
+
+      final pageId:String = currentPageId != '' ? currentPageId : 'preferences';
+      showPage(pageId);
+    });
+  }
+
   function buildPreferencesPage(page:Component):Void
   {
     addPageRow(makePageTitle(L10n.t('options.ui_偏好设置_074629')));
@@ -2898,7 +3036,8 @@ class OptionsState extends FlatUIState
         Preferences.language = cast value;
       });
 
-    // 全局引擎切换：前端界面始终使用当前修改的 source，只在重启后切换运行引擎。
+    // 全局引擎切换：确认后用炫酷的 Source 切换面板即时切换（无需重启进程），
+    // 取消确认时由 gate 自动把下拉框退回原选中项（修复旧版取消重启后内存已改、UI 与配置不一致的坑）。
     final engineOptions:Array<{label:String, value:Dynamic}> = [
       {label: L10n.t('options.ui_本体引擎_3d7e42'), value: funkin.system.EngineMode.MODE_SOURCE},
       {label: L10n.t('options.ui_Codename引擎_7a1c65'), value: funkin.system.EngineMode.MODE_CODENAME},
@@ -2906,16 +3045,25 @@ class OptionsState extends FlatUIState
     ];
     final engineIndex:Int = funkin.system.EngineMode.isCodeNameRequested() ? 1 : (funkin.system.EngineMode.isPsychSourceRequested() ? 2 : 0);
     addEnumRow(page, L10n.t('options.ui_全局引擎_9f3a21'), L10n.t('options.ui_切换全局运行引擎选择后需_8b4c10'), engineOptions, engineIndex,
-      function(value:Dynamic):Void
+      function(value:Dynamic):Void {}, function(value:Dynamic, done:Bool->Void):Void
       {
         final mode:String = cast value;
-        if (mode == funkin.system.EngineMode.currentMode()) return;
-        funkin.system.EngineMode.requestMode(mode, true);
-        Save.instance.flush();
-        showConfirm(L10n.t('options.ui_引擎已切换重启提示_5e9b13'), L10n.t('options.ui_立即重启_2f6d84'), function():Void
+        if (mode == funkin.system.EngineMode.currentMode())
         {
-          restartGame();
-        });
+          done(true);
+          return;
+        }
+        showConfirm(L10n.t('options.ui_engine_live_switch_confirm_8c31d2', [engineLabelOf(mode)]),
+          L10n.t('options.ui_switch_now_4e71b8'),
+          function():Void
+          {
+            runSourceModeSwitch(mode);
+            done(true);
+          },
+          function():Void
+          {
+            done(false);
+          });
       });
 
     // 源码界面直达入口：预加载后端后在当前界面上覆盖进入，按返回回到设置页。
@@ -4841,7 +4989,7 @@ class OptionsState extends FlatUIState
   // ---- 确认对话框 ----
   var confirmOverlay:Null<Box> = null;
 
-  function showConfirm(text:String, confirmText:String, onConfirm:Void->Void):Void
+  function showConfirm(text:String, confirmText:String, onConfirm:Void->Void, ?onCancel:Void->Void):Void
   {
     closeConfirm();
 
@@ -4881,8 +5029,11 @@ class OptionsState extends FlatUIState
     yesBtn.horizontalAlign = 'center';
     yesBtn.verticalAlign = 'center';
     applyFont(yesBtn);
+    var closedWithAction:Bool = false;
     yesBtn.onClick = function(_:MouseEvent)
     {
+      if (closedWithAction) return;
+      closedWithAction = true;
       closeConfirm();
       onConfirm();
     };
@@ -4899,19 +5050,35 @@ class OptionsState extends FlatUIState
     applyFont(noBtn);
     noBtn.onClick = function(_:MouseEvent)
     {
+      if (closedWithAction) return;
+      closedWithAction = true;
       closeConfirm();
+      if (onCancel != null) onCancel();
     };
     attachPressFx(noBtn);
     buttons.addComponent(noBtn);
 
     confirmOverlay = overlay;
     root.addComponent(overlay);
+
+    // 确认框入场：面板与遮罩轻淡入（只动 alpha，不触发 HaxeUI 重排）。
+    overlay.alpha = 0.0;
+    dialog.alpha = 0.0;
+    FlxTween.num(0.0, 1.0, 0.2, {ease: FlxEase.cubeOut}, function(t:Float)
+    {
+      if (confirmOverlay != overlay || !isComponentAlive(overlay)) return;
+      overlay.alpha = t;
+      dialog.alpha = Math.min(1.0, t * 1.15);
+    });
   }
 
   function closeConfirm():Void
   {
     if (confirmOverlay != null)
     {
+      // 确认框里的「确定/取消」挂了按压/回弹动效（`buttonFxTweens`）：壳一移除，按钮会被
+      // HaxeUI 一起销毁。先清掉这些动效，别让表里留指向已销毁组件的项。
+      cancelRowFadeTweens();
       root.removeComponent(confirmOverlay);
       confirmOverlay = null;
     }
@@ -5252,17 +5419,20 @@ class OptionsState extends FlatUIState
       // 退出竖屏设置时也主动同步画布，避免 Event.RESIZE 丢失导致一直等到 1.2s 超时。
       funkin.mobile.util.MobileOrientation.syncCanvasToStage();
       mobileLeaveElapsed += elapsed;
+      updateMobileLeaveOverlay();
       if (!funkin.mobile.util.MobileOrientation.isLogicalPortrait() || mobileLeaveElapsed >= 1.2)
       {
         final next:Null<Void->FlxState> = mobileLeavingTo;
         final pending:Null<Void->Void> = mobilePendingAction;
         mobileLeavingTo = null;
         mobilePendingAction = null;
-        if (mobileWaitText != null)
+        for (spr in [mobileWaitText, mobileWaitBg, mobileWaitAccent])
         {
-          remove(mobileWaitText, true);
-          mobileWaitText = null;
+          if (spr != null) remove(spr, true);
         }
+        mobileWaitText = null;
+        mobileWaitBg = null;
+        mobileWaitAccent = null;
         if (next != null) FlatWipe.leaveTo(next, EXIT_COVER_DURATION);
         else if (pending != null) pending();
       }

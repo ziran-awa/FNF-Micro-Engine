@@ -541,7 +541,7 @@ class PsychSourceRuntime
 		currentVariation = null;
 		funkin.play.SourceSongSettings.restorePsych();
 		funkin.play.SourceSongSettings.clear();
-		final ok:Bool = funkin.system.SourceMenuOverlay.switchTo(function()
+		final ok:Bool = funkin.system.SourceMenuOverlay.switchToThemed(function()
 		{
 			if (!initialized) initBackend();
 			else activatePsychCwd();
@@ -549,6 +549,9 @@ class PsychSourceRuntime
 		}, function()
 		{
 			return new states.MainMenuState();
+		}, null, 'psych', false, function()
+		{
+			sourceMenuReturnState = null;
 		});
 		if (!ok) sourceMenuReturnState = null;
 		return ok;
@@ -560,13 +563,13 @@ class PsychSourceRuntime
 		if (sourceMenuReturnState == null) return false;
 		final factory:Void->flixel.FlxState = sourceMenuReturnState;
 		sourceMenuReturnState = null;
-		funkin.system.SourceMenuOverlay.switchTo(function()
+		funkin.system.SourceMenuOverlay.switchToThemed(function()
 		{
 			restoreFrontend();
 		}, function()
 		{
 			return factory != null ? factory() : new funkin.ui.mainmenu.MainMenuState();
-		});
+		}, null, 'psych', true);
 		return true;
 	}
 

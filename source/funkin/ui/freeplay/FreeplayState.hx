@@ -67,6 +67,9 @@ import funkin.ui.freeplay.charselect.PlayableCharacter;
 import funkin.ui.mainmenu.MainMenuState;
 import funkin.ui.story.Level;
 import funkin.ui.transition.FlatWipe;
+import funkin.ui.transition.FlatExit;
+import funkin.ui.transition.FlatExit.ExitSpec;
+import funkin.ui.transition.SwitchCurtain;
 import funkin.ui.transition.LoadingState;
 import funkin.ui.transition.stickers.StickerSubState;
 import funkin.ui.theme.ThemePresets;
@@ -610,6 +613,12 @@ class FreeplayState extends MusicBeatSubState
   var fromCharSelect:Bool = false;
   var forceSkipIntro:Bool = false;
 
+  /** 本次进入由扁平控件飞入转场接管了入场：真实控件直接落位，不再播第二遍滑入。 */
+  var flatHandoffEntered:Bool = false;
+  var flatHandoffScrollHold:Int = 0;
+  /** 扁平退出中：冻结本 State 的 update（行/面板位置由 `FlatExit` 接管）。 */
+  var flatExiting:Bool = false;
+
   public function new(?params:FreeplayStateParams, ?stickers:StickerSubState)
   {
     var fetchPlayableCharacter = function():PlayableCharacter
@@ -949,6 +958,11 @@ class FreeplayState extends MusicBeatSubState
     // 从结算界面 / 角色选择回来时本来就没有帘子，保持 false 走基类的常规路径。
     deferCurtainReveal = FlatWipe.isHolding();
 
+    // 扁平控件飞入转场已经在原主菜单上方把 Freeplay 的主体控件飞入到位；
+    // 切过来后真实控件直接落位接棒，避免同一批控件再滑一次（看起来「飞两遍」）。
+    flatHandoffEntered = funkin.ui.transition.FlatFlyIn.consumeHandoff('freeplay');
+    if (flatHandoffEntered) forceSkipIntro = true;
+
     // 按当前音乐（freakyMenu / 歌曲预览 inst）的 BPM 每拍 bump 屏幕。
     menuBumpEnabled = true;
 
@@ -1254,31 +1268,40 @@ class FreeplayState extends MusicBeatSubState
         if (_parentState != null) _parentState.persistentDraw = false;
       }
 
-      FlxTween.cancelTweensOf(grpDifficulties);
-      for (diff in grpDifficulties.group.members)
-      {
-        if (diff == null) continue;
-        FlxTween.cancelTweensOf(diff);
-        FlxTween.tween(diff, {x: diffAreaX()}, 0.6, {ease: FlxEase.quartOut});
-        diff.y = 105;
-        diff.visible = diff == currentDifficultySprite;
-      }
-      // 难度条整块淡入：原来只是从左侧滑进来，透明度一直是 1，入场感很生硬。
-      // `FlxTypedSpriteGroup.alpha` 是给子对象做增量传递的，所以这里只能**单向**推（0 → 1）。
-      grpDifficulties.alpha = 0;
-      FlxTween.tween(grpDifficulties, {alpha: 1}, 0.45, {ease: FlxEase.quadOut});
-      FlxTween.tween(grpDifficulties, {x: diffAreaX()}, 0.6, {ease: FlxEase.quartOut});
-
       diffSelLeft.visible = true;
       diffSelRight.visible = true;
 
-      // 左右难度箭头同样淡入（原来直接「啪」地出现），稍晚一点起跑，跟着难度条一起落位。
-      for (selector in [diffSelLeft, diffSelRight])
+      if (flatHandoffEntered)
       {
-        if (selector == null) continue;
-        FlxTween.cancelTweensOf(selector);
-        selector.alpha = 0;
-        FlxTween.tween(selector, {alpha: 1}, 0.4, {ease: FlxEase.quadOut, startDelay: 0.1});
+        grpDifficulties.alpha = 1;
+        grpDifficulties.x = diffAreaX();
+        for (selector in [diffSelLeft, diffSelRight])
+        {
+          if (selector != null) selector.alpha = 1;
+        }
+      }
+      else
+      {
+        FlxTween.cancelTweensOf(grpDifficulties);
+        for (diff in grpDifficulties.group.members)
+        {
+          if (diff == null) continue;
+          FlxTween.cancelTweensOf(diff);
+          FlxTween.tween(diff, {x: diffAreaX()}, 0.6, {ease: FlxEase.quartOut});
+          diff.y = 105;
+          diff.visible = diff == currentDifficultySprite;
+        }
+        grpDifficulties.alpha = 0;
+        FlxTween.tween(grpDifficulties, {alpha: 1}, 0.45, {ease: FlxEase.quadOut});
+        FlxTween.tween(grpDifficulties, {x: diffAreaX()}, 0.6, {ease: FlxEase.quartOut});
+
+        for (selector in [diffSelLeft, diffSelRight])
+        {
+          if (selector == null) continue;
+          FlxTween.cancelTweensOf(selector);
+          selector.alpha = 0;
+          FlxTween.tween(selector, {alpha: 1}, 0.4, {ease: FlxEase.quadOut, startDelay: 0.1});
+        }
       }
 
       letterSort.visible = !NOVA_LAYOUT;
@@ -1335,8 +1358,9 @@ class FreeplayState extends MusicBeatSubState
       refreshDots(5, allDifficulties.indexOf(currentDifficulty), allDifficulties.indexOf(currentDifficulty));
       fadeDots(true);
 
-      // 左侧弹窗跟着列表一起入场（滑入 + 淡入）。
-      detailPanel?.playOpen(0.08);
+      // 左侧弹窗跟着列表一起入场（滑入 + 淡入）；扁平控件飞入时已经落位。
+      if (flatHandoffEntered) detailPanel?.snapOpen();
+      else detailPanel?.playOpen(0.08);
 
       // 从主菜单进来时画面还被 `FlatWipe` 的帘子盖着（主菜单那边先 cover 再 openSubState，
       // 让这次同步 `create()` 的耗时发生在看不见的时候）。这里接上后半段：帘子继续往左
@@ -1345,7 +1369,13 @@ class FreeplayState extends MusicBeatSubState
       //
       // 晚 `REVEAL_DELAY` 再掀：此时行卡片已经从右侧起跑、详情面板也开始滑入，露出来的是
       // 「正在归位的列表」而不是「一张还没排好的空屏」。
-      if (FlatWipe.isHolding())
+      if (SwitchCurtain.isHolding())
+      {
+        // 扁平控件飞入：真实控件已落位，立刻开始 0.16s 交叉淡化，不再等列表动画起跑。
+        if (flatHandoffEntered) SwitchCurtain.scheduleReveal(0.0, 0.16);
+        else SwitchCurtain.scheduleReveal(REVEAL_DELAY, REVEAL_DURATION);
+      }
+      else if (FlatWipe.isHolding())
       {
         new FlxTimer().start(REVEAL_DELAY, _ ->
         {
@@ -1421,7 +1451,12 @@ class FreeplayState extends MusicBeatSubState
     buildSongScrollbar();
 
     // 功能条跟列表一起入场：整条从屏幕下方滑上来，比行卡片晚一点点。
-    bottomBar?.playEnter(0.08);
+    if (flatHandoffEntered)
+    {
+      bottomBar?.snapEntered();
+      finalizeFlatHandoffList();
+    }
+    else bottomBar?.playEnter(0.08);
 
     if (prepForNewRank)
     {
@@ -1716,6 +1751,7 @@ class FreeplayState extends MusicBeatSubState
     // 才能追上（期间列表整段在屏幕外）。体检也同时挂上「下一帧必检」。
     curSelectedFloat = curSelected;
     resetCameraFollow();
+    if (flatHandoffEntered) finalizeFlatHandoffList();
     requestListCheck();
 
     updateChartCount();
@@ -2490,6 +2526,7 @@ class FreeplayState extends MusicBeatSubState
 
   override function update(elapsed:Float):Void
   {
+    if (flatExiting) return;
     #if sys
     funkin.net.NetSession.update();
     #end
@@ -3464,23 +3501,21 @@ class FreeplayState extends MusicBeatSubState
     FlxTween.globalManager.clear();
     FlxTimer.globalManager.clear();
 
-    // 功能条先沉下去：`globalManager.clear()` 之后它不会再有补间，必须在清之前叫停。
-    bottomBar?.playExit();
-    // 帘幕的精灵挂在**本子状态**上（`FlatWipe.currentHost()` 优先取 `subState`），
-    // 下面 `close()` 会把它们一起销毁，所以必须先把 FlatWipe 的静态状态清掉，
-    // 否则它会继续持有已销毁的对象引用（玩家进 Freeplay 后立刻按返回就会踩到）。
+    // 帘幕/面板的精灵挂在**本子状态**上，下面 `close()` 会把它们一起销毁：
+    // 先把静态状态清掉，否则会继续持有已销毁对象引用。
     FlatWipe.cancel();
+    SwitchCurtain.cancel();
     dj?.onIntroDone.removeAll();
 
     dispatchEvent(new FreeplayScriptEvent(FREEPLAY_OUTRO));
 
     FunkinSound.playOnce(Paths.sound('cancelMenu'));
 
-    var longestTimer:Float = 0;
-
     backingCard?.disappear();
     fadeDots(false);
 
+    // 脚本额外退场对象：保留原补间，并让整体退场至少持续到它们跑完。
+    var extraTime:Float = 0;
     for (grpSpr in exitMovers.keys())
     {
       var moveData:Null<MoveData> = exitMovers.get(grpSpr);
@@ -3498,48 +3533,36 @@ class FreeplayState extends MusicBeatSubState
         var moveDataWait = funnyMoveShit.wait ?? 0.0;
 
         FlxTween.tween(spr, {x: moveDataX, y: moveDataY}, moveDataSpeed, {ease: FlxEase.expoIn});
-
-        longestTimer = Math.max(longestTimer, moveDataSpeed + moveDataWait);
+        extraTime = Math.max(extraTime, moveDataSpeed + moveDataWait);
       }
     }
 
+    // 扁平退出：主体控件沿进入的反方向加速滑出（纯位移，无镜头缩放/发光/面板），滑完再关闭。
+    final exitSpecs:Array<ExitSpec> = [];
+    if (detailPanel != null) exitSpecs.push({root: detailPanel, dx: -150, dy: 0, delay: 0.0, dur: 0.24});
+    if (diffSelLeft != null) exitSpecs.push({root: diffSelLeft, dx: -150, dy: 0, delay: 0.0, dur: 0.24});
+    if (diffSelRight != null) exitSpecs.push({root: diffSelRight, dx: -150, dy: 0, delay: 0.0, dur: 0.24});
+    if (sourceTabs != null) exitSpecs.push({root: sourceTabs, dx: 0, dy: -70, delay: 0.0, dur: 0.22});
+    if (chartCountText != null) exitSpecs.push({root: chartCountText, dx: 0, dy: -60, delay: 0.0, dur: 0.22});
+    if (bottomBar != null) exitSpecs.push({root: bottomBar, dx: 0, dy: 120, delay: 0.0, dur: 0.24});
     #if FEATURE_TOUCH_CONTROLS
-    FlxTween.tween(backButton, {x: FlxG.width + 300}, 0.45, {ease: FlxEase.expoIn});
-    FlxTween.tween(backButton, {alpha: 0}, 0.3, {ease: FlxEase.quadOut, startDelay: 0.15});
+    if (backButton != null) exitSpecs.push({root: backButton, dx: 240, dy: 0, delay: 0.0, dur: 0.22});
     #end
 
-    // 卡片/行的退场时长。以前 `longestTimer` 只统计 `exitMovers`，Nova 布局下那个表几乎是
-    // 空的 ⇒ 计时器 0 秒就把状态关掉，玩家只能看到一帧「卡片刚起步」的画面：返回动画等于没有。
-    var capsuleExitTime:Float = EXIT_CAPSULE_DURATION;
-
-    for (i in 0...grpCapsules.members.length)
+    if (grpCapsules != null)
     {
-      final caps:Null<SongMenuItem> = grpCapsules.members[i];
-      if (caps == null) continue;
+      for (i in 0...grpCapsules.members.length)
+      {
+        final caps:Null<SongMenuItem> = grpCapsules.members[i];
+        if (caps == null) continue;
+        caps.layoutSuspended = true;
+        caps.cancelEnter();
+        if (!caps.visible) continue;
 
-      caps.layoutSuspended = true;
-      // 入场还没走完就按了返回：入场分支每帧都在写 x，会把下面那条退场补间顶回去。
-      caps.cancelEnter();
-
-      // 行卡片各自直着飞出屏幕右侧，并按「离选中行多远」错峰 —— 整列像被抽走，而不是集体瞬移。
-      final step:Int = Std.int(Math.min(Math.abs(i - curSelected), EXIT_ROW_MAX_STEP));
-      FlxTween.cancelTweensOf(caps);
-      FlxTween.tween(caps, {x: FlxG.width + 220}, EXIT_ROW_DURATION, {
-        ease: FlxEase.quartIn,
-        startDelay: step * EXIT_ROW_STAGGER
-      });
-
-      capsuleExitTime = Math.max(capsuleExitTime, EXIT_ROW_DURATION + step * EXIT_ROW_STAGGER);
+        final step:Int = Std.int(Math.min(Math.abs(i - curSelected), 5));
+        exitSpecs.push({root: caps, dx: 210, dy: 0, delay: step * 0.012, dur: 0.24});
+      }
     }
-
-    longestTimer = Math.max(longestTimer, capsuleExitTime);
-
-    // 退场镜头：先轻轻推近（"收一口气"），再随卡片飞出一起拉远。
-    // 以前退场只有卡片在动，镜头一动不动，感觉是「界面被抽走了」而不是「镜头退出去」。
-    resetCameraFollow();
-    funnyCam.zoom = 1.0;
-    FlxTween.tween(funnyCam, {"zoom": 1.05}, 0.16, {ease: FlxEase.quadOut});
-    new FlxTimer().start(0.16, _ -> FlxTween.tween(funnyCam, {"zoom": 0.9}, Math.max(0.4, longestTimer), {ease: FlxEase.quartIn}));
 
     if (Type.getClass(_parentState) == MainMenuState)
     {
@@ -3547,7 +3570,9 @@ class FreeplayState extends MusicBeatSubState
       _parentState.persistentDraw = true;
     }
 
-    new FlxTimer().start(longestTimer, (_) ->
+    flatExiting = true;
+
+    FlatExit.run(exitSpecs, function():Void
     {
       // 退场结束把镜头状态一起还回去：`persistentUpdate/persistentDraw` 只关不开的话，
       // 主菜单回来后就停在「不更新」的挂起状态上（选项重新显示、点不动的元凶之一）。
@@ -3570,13 +3595,11 @@ class FreeplayState extends MusicBeatSubState
       else
       {
         // 只有这一支真的会 `switchState` 出一个 `FlxTransitionableState`（`MainMenuState`），
-        // 标记在这里才会被消费 —— 所以要**就地**设，不能提到定时器开头：上一条 `close()`
-        // 分支不产生新 State，写在开头就是纯泄漏（会随机吃掉下一个界面的黑场淡入）。
+        // 标记在这里才会被消费 —— 所以要**就地**设。
         FlxTransitionableState.skipNextTransIn = true;
         FlxTransitionableState.skipNextTransOut = true;
 
-        // 从大厅进来的：按返回回大厅（继续等 ready / 换歌），而不是回主菜单 ——
-        // 回主菜单会让联机会话变成「连着但没人管」，另一头永远卡在房间里。
+        // 从大厅进来的：按返回回大厅（继续等 ready / 换歌），而不是回主菜单。
         #if sys
         if (funkin.net.NetSession.lobbyPick)
         {
@@ -3588,7 +3611,7 @@ class FreeplayState extends MusicBeatSubState
 
         FlxG.switchState(() -> new MainMenuState());
       }
-    });
+    }, extraTime);
   }
 
   /**
@@ -4695,6 +4718,33 @@ class FreeplayState extends MusicBeatSubState
   // 自由滚动列表（仿 source-nf 的 MouseMove：列表没有固定选中槽位）
   // ------------------------------------------------------------------
 
+  /** 扁平控件飞入接棒：把行列表直接钉到与 `FlatFlyIn` 相同的钳位后坐标，并跳过首帧二次居中。 */
+  function finalizeFlatHandoffList():Void
+  {
+    if (grpCapsules == null) return;
+    selectionSnapped = true;
+    curSelectedTarget = curSelected;
+    curSelectedFloat = curSelected;
+
+    if (NOVA_LAYOUT)
+    {
+      if (!listScrollInitialized) centerRowFor(curSelected, true);
+      final sb = listScrollBounds();
+      listScrollTargetY = Math.max(sb.min, Math.min(sb.max, listScrollTargetY));
+      listScrollY = listScrollTargetY;
+      listScrollVelocity = 0;
+      listScrollInitialized = true;
+      flatHandoffScrollHold = 3;
+      layoutCapsulesForScroll();
+    }
+
+    for (capsule in grpCapsules.members)
+    {
+      if (capsule != null) capsule.forcePosition();
+    }
+    cullOffscreenCapsules();
+  }
+
   /** 列表可滚动区域的首行顶部上限 / 末行底部下限。 */
   function listScrollBounds():{min:Float, max:Float}
   {
@@ -4742,6 +4792,11 @@ class FreeplayState extends MusicBeatSubState
   function updateListScroll(elapsed:Float):Void
   {
     if (!NOVA_LAYOUT || grpCapsules == null || grpCapsules.members.length == 0) return;
+    if (flatHandoffScrollHold > 0)
+    {
+      flatHandoffScrollHold--;
+      return;
+    }
 
     final rowStep:Float = capsuleRowStep();
     if (rowStep <= 0) return;
@@ -5538,6 +5593,7 @@ class FreeplayState extends MusicBeatSubState
     FlxTween.globalManager.clear();
     FlxTimer.globalManager.clear();
     FlatWipe.cancel();
+    SwitchCurtain.cancel();
     dj?.onIntroDone.removeAll();
 
     // 本子状态原地关掉、直接换了根 State：父状态的这两个开关必须还原，

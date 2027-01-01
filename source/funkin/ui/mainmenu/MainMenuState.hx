@@ -25,6 +25,8 @@ import funkin.ui.UIStateMachine.UIState;
 import flixel.util.FlxTimer;
 import funkin.ui.AtlasMenuList.AtlasMenuItem;
 import funkin.ui.freeplay.FreeplayState;
+import funkin.ui.transition.SwitchCurtain;
+import funkin.ui.transition.FlatFlyIn;
 import funkin.ui.MenuList.MenuTypedList;
 import funkin.ui.MenuList.MenuListItem;
 import funkin.ui.title.TitleState;
@@ -131,7 +133,7 @@ class MainMenuState extends MusicBeatState
    * `menuBG` 的缩放后高度会小于 `FlxG.height`，屏幕上下露出相机 bgColor 的黑色。
    * 这里按"宽/高各自缺多少倍"取较大的那个补齐，绘制时再居中裁掉多出来的部分。
    */
-  function coverScreen(sprite:FlxSprite):Void
+  static function coverScreen(sprite:FlxSprite):Void
   {
     if (sprite == null || sprite.frameWidth <= 0 || sprite.frameHeight <= 0) return;
 
@@ -155,7 +157,7 @@ class MainMenuState extends MusicBeatState
    * 不走 `Paths.image()`：那是 Polymod 的合并池，同名图「谁先加载谁赢」。玩家明确选了
    * 某个模组的背景，就必须按 `<模组>/<相对路径>` 精确读那个文件。
    */
-  function createMenuBackground():FlxSprite
+  static function createMenuBackground():FlxSprite
   {
     final id:String = Preferences.personalizedMenuBG;
 
@@ -173,6 +175,46 @@ class MainMenuState extends MusicBeatState
     }
 
     return new FlxSprite(Paths.image('menuBG'));
+  }
+
+  /**
+   * 建一张已经摆好位置的主菜单整屏背景（含视差系数）。
+   *
+   * `MainMenuState.create()` 与 `TitleState` 的 logo 交接转场共用：转场里先在标题页淡入这张背景，
+   * 切过来后真实背景和它是同一份布局，接得上、不会黑屏闪一下。
+   */
+  /**
+   * 主菜单同款背景铺满整屏（不做视差、不留额外余量）。
+   *
+   * FlatUI 系页面（设置 / 模组 / 主题 / 编辑器…）的底图也走这里，和主菜单显示的是同一张
+   * 图：原版 `menuBG` 或个性化里挑的模组背景，逻辑画布一变（旋转 / 拉伸）也能盖满。
+   */
+  public static function createMenuBackgroundCover():FlxSprite
+  {
+    final sprite:FlxSprite = createMenuBackground();
+    // 宽度取 1.2 倍（视差余量），纵向由 `coverScreen()` 补足。
+    // 只按宽度缩放时，超宽屏设备（安卓 20:9 的逻辑高度会被 `FullScreenScaleMode`
+    // 拉到 720 以上）上 1280x720 的底图会矮于逻辑高度，上下露出相机 bgColor。
+    // 同一个函数也给 magenta 闪屏用，两层尺寸永远一致。
+    sprite.setGraphicSize(Std.int(FlxG.width * BG_WIDTH_RATIO));
+    sprite.updateHitbox();
+    coverScreen(sprite);
+    sprite.setPosition(Math.round(-(sprite.width - FlxG.width) * 0.5), Math.round(-(sprite.height - FlxG.height) * 0.5));
+    sprite.scrollFactor.set(0, 0);
+    return sprite;
+  }
+
+  public static function createMenuBackgroundSprite():FlxSprite
+  {
+    final sprite:FlxSprite = createMenuBackgroundCover();
+    // 移动端与桌面统一：背景横向也吃视差（`BG_PARALLAX`），不然镜头横向一动就只剩 logo 在漂。
+    sprite.scrollFactor.set(BG_PARALLAX, BG_PARALLAX);
+    // 鼠标视差会让整层上下各挪 ~7px，`coverScreen` 只保证「刚好盖满」，再放大 8% 留出余量，
+    // 否则镜头一偏上下就露相机底色。
+    sprite.scale.set(sprite.scale.x * 1.08, sprite.scale.y * 1.08);
+    sprite.updateHitbox();
+    sprite.setPosition(Math.round(-(sprite.width - FlxG.width) * 0.5), Math.round(-(sprite.height - FlxG.height) * 0.5));
+    return sprite;
   }
 
   // ---- 确认后的「聚焦」演出 ----
@@ -194,6 +236,8 @@ class MainMenuState extends MusicBeatState
   var storyItem:Null<MenuListItem> = null;
   // 菜单列是否处于「已滑出屏幕」状态（Freeplay 打开期间为 true）。
   var menuColumnSlid:Bool = false;
+  // 正在播放「返回标题页」的 logo 飞回转场（防重复触发）。
+  var goingToTitle:Bool = false;
   // 每项的基础 Y（用于从 Freeplay 子界面返回时复位飞行项）。
   var itemBaseY:Map<MenuListItem, Float> = new Map<MenuListItem, Float>();
   // 布局算出来的「基础缩放」（不含选中放大、也不含节拍脉冲）。
@@ -230,6 +274,39 @@ class MainMenuState extends MusicBeatState
 
   static var rememberedSelectedIndex:Int = 0;
 
+  // ---- 标题页 logo 交接（TitleState → MainMenuState）----
+  /** `TitleState` 飞完 logo 后置位；下一次 `create()` 消费一次。 */
+  static var pendingLogoHandoff:Bool = false;
+  static var pendingLogoFrame:Int = -1;
+  var titleHandoff:Bool = false;
+  var titleHandoffLogoFrame:Int = -1;
+
+  /**
+   * 标题页的 logo 已经飞到主菜单落点：告诉下一次 `MainMenuState` 创建时直接接棒
+   * （logo 停在落点、沿用当前动画帧，不再重播飞入）。
+   */
+  public static function prepareLogoHandoff(animFrame:Int = -1):Void
+  {
+    pendingLogoHandoff = true;
+    pendingLogoFrame = animFrame;
+  }
+
+  /**
+   * 右侧 logo 静止时的落位（`x/y` 与 `scale`）。`createLogo()` 与标题页 logo 交接转场共用。
+   */
+  public static function logoRestTransform(frameWidth:Float, frameHeight:Float):{x:Float, y:Float, scale:Float}
+  {
+    final targetWidth:Float = FlxG.width * LOGO_WIDTH_RATIO;
+    final logoScale:Float = frameWidth > 0 ? targetWidth / frameWidth : 1.0;
+    final logoWidth:Float = frameWidth * logoScale;
+    final logoHeight:Float = frameHeight * logoScale;
+    return {
+      x: FlxG.width - LOGO_RIGHT_MARGIN - logoWidth,
+      y: Math.max(0, (FlxG.height - logoHeight) * 0.5),
+      scale: logoScale
+    };
+  }
+
   public function new(_overrideMusic:Bool = false)
   {
     super();
@@ -248,6 +325,12 @@ class MainMenuState extends MusicBeatState
 
   override function create():Void
   {
+    // 标题页 logo 交接：`TitleState` 在 logo 飞到落点后设置，这里消费一次（本实例创建时直接接棒）。
+    titleHandoff = pendingLogoHandoff;
+    titleHandoffLogoFrame = pendingLogoFrame;
+    pendingLogoHandoff = false;
+    pendingLogoFrame = -1;
+
     #if FEATURE_DISCORD_RPC
     DiscordClient.instance.setPresence({state: "In the Menus", details: null});
     #end
@@ -267,22 +350,8 @@ class MainMenuState extends MusicBeatState
     persistentUpdate = true;
     persistentDraw = true;
 
-    bg = createMenuBackground();
-    // 移动端与桌面统一：背景横向也吃视差（`BG_PARALLAX`），不然镜头横向一动就只剩 logo 在漂。
-    // 背景本身按 1.2 倍宽放大，横向留了余量，平移 20px 不会露出边缘。
-    bg.scrollFactor.set(BG_PARALLAX, BG_PARALLAX);
-    // 宽度取 1.2 倍（视差余量），纵向由 `coverScreen()` 补足。
-    // 只按宽度缩放时，超宽屏设备（安卓 20:9 的逻辑高度会被 `FullScreenScaleMode`
-    // 拉到 720 以上）上 1280x720 的底图会矮于逻辑高度，上下露出相机 bgColor。
-    // 同一个函数也给 magenta 闪屏用，两层尺寸永远一致。
-    bg.setGraphicSize(Std.int(FlxG.width * BG_WIDTH_RATIO));
-    bg.updateHitbox();
-    coverScreen(bg);
-    // 鼠标视差会让整层上下各挪 ~7px，`coverScreen` 只保证「刚好盖满」，再放大 8% 留出余量，
-    // 否则镜头一偏上下就露相机底色。
-    bg.scale.set(bg.scale.x * 1.08, bg.scale.y * 1.08);
-    bg.updateHitbox();
-    bg.setPosition(Math.round(-(bg.width - FlxG.width) * 0.5), Math.round(-(bg.height - FlxG.height) * 0.5));
+    // 与 `TitleState` logo 交接转场共用同一份布局（那边会先在标题页淡入这张背景）。
+    bg = createMenuBackgroundSprite();
     add(bg);
 
     add(camFollow);
@@ -329,10 +398,9 @@ class MainMenuState extends MusicBeatState
         return;
       }
 
-      // Freeplay 走 `FlatWipe` 那套帘幕转场，不走「飞入中心」，也不闪屏：
-      // 帘子扫进来的时候左半边还露着主菜单，这时候 magenta 再闪 0.6s 就是「屏幕底部
-      // 莫名其妙粉一下」。转场本身的辨识度已经够了，确认反馈改由帘幕承担。
-      if (item == freeplayItem) return;
+      // Freeplay / Story 都走 `SwitchCurtain`：控件 UI 直接覆盖在主菜单上，盖满后再切换/打开，
+      // 不走「飞入中心 + 聚焦推近」，避免菜单项先飞到屏幕正中再突然盖面板的两段式卡顿。
+      if (item == freeplayItem || item == storyItem) return;
 
       FlxFlicker.flicker(magenta, 1.1, 0.15, false, true);
 
@@ -352,20 +420,33 @@ class MainMenuState extends MusicBeatState
       // （见 `FreeplayState.hasContent()`），所以这里不能复用同一个判据。
       if (!funkin.modding.BaseGameHandler.hasSongs())
       {
-        // `onAcceptPress` 为了不飞入中心临时把它设成了 fireInstantly，这里还原。
-        final blocked:Null<MenuListItem> = storyItem;
-        if (blocked != null) blocked.fireInstantly = false;
         showContentMissingDialog(L10n.t('menu.ui_剧情模式需要基础内容包_a29d87'),
           funkin.modding.BaseGameHandler.explainMissing() + L10n.t('menu.ui_nn已安装的模组曲目仍然_490d9f'));
         return;
       }
 
-      FlxG.signals.preStateSwitch.addOnce(() ->
+      FunkinSound.playOnce(Paths.sound('confirmMenu'), 0.6);
+      // 扁平控件入场：目标 Story 的主体真控件先飞到落位，再切根 State（不叠光效/文字面板）。
+      rememberedSelectedIndex = menuItems?.selectedIndex ?? 0;
+      uiStateMachine.transition(Exiting);
+      if (menuItems != null) menuItems.enabled = false;
+      FlatFlyIn.story(() ->
       {
-        funkin.FunkinMemory.clearFreeplay();
-        funkin.FunkinMemory.purgeCache();
+        Cursor.hide();
+        focusZoomTween?.cancel();
+        focusZoomTween = null;
+        menuBumpBaseZoom = 1.0;
+        FlxG.camera.zoom = 1.0;
+        resetCamStuff();
+
+        FlxG.signals.preStateSwitch.addOnce(() ->
+        {
+          funkin.FunkinMemory.clearFreeplay();
+          funkin.FunkinMemory.purgeCache();
+        });
+
+        SwitchCurtain.switchStateClean(() -> new StoryMenuState());
       });
-      startExitState(() -> new StoryMenuState());
     });
 
     freeplayItem = createMenuItem('freeplay', 'mainmenu/freeplay', function()
@@ -402,14 +483,12 @@ class MainMenuState extends MusicBeatState
       var targetCharacter:Null<String> = FreeplayState.rememberedCharacterId;
       #end
 
-      // 帘幕先压上来，挡住 Freeplay 创建时的同步卡顿（遍历全部周/曲 + 建背景，几百首歌时
-      // 几十到上百毫秒）。等画面完全被盖住再 `openSubState()`，掉帧就发生在看不见的时候。
-      // 帘子的后半段由 Freeplay 自己在 `onDJIntroDone()` 里接上（`FlatWipe.reveal()`）。
-      FlatWipe.cover(FREEPLAY_COVER_DURATION, () ->
+      // `SwitchCurtain` 控件 UI 先覆盖在主菜单之上（这段时间主菜单照常绘制）；
+      // 面板盖满、遮底不透明后才执行 `openSubState(FreeplayState)`，把遍历歌曲列表、建背景
+      // 这些同步开销藏在面板下面。后半段由 Freeplay 的 `onDJIntroDone()` 揭开面板。
+      if (menuItems != null) menuItems.enabled = false;
+      FlatFlyIn.freeplay(() ->
       {
-        // 帘子已经盖住了，菜单列直接瞬移到屏幕外：原来的 0.3s 滑出补间在这里毫无意义
-        // （根本看不到），而且 Freeplay 退出时会 `FlxTween.globalManager.clear()`，
-        // 那个补间本来就可能半路被清掉、把整列留在屏幕中间。
         slideMenuColumnOut();
         openSubState(new FreeplayState({
           character: targetCharacter
@@ -417,11 +496,10 @@ class MainMenuState extends MusicBeatState
       });
     });
 
-    // 转场是 `FlatWipe` 的斜切帘幕：盖上 →（同步）建 Freeplay → Freeplay 入场演出结束后揭开。
-    // 所以它**不能**再走「飞入屏幕中心」那套 —— 否则选中项会先飞到正中停 0.6s，再被整列
-    // 滑出带着从屏幕中间飘出去（看起来就是「点 Freeplay 时那一项卡在画面中央」）。
-    // `fireInstantly` 让 `accept()` 立刻执行回调，由回调自己开界面 + 滑出。
+    // `fireInstantly` 让 `accept()` 立刻执行回调（跳过聚焦飞入演出），
+    // 实现「控件 UI 立刻覆盖在原 State 上 → 盖满后再切换」的直观手感。
     if (freeplayItem != null) freeplayItem.fireInstantly = true;
+    if (storyItem != null) storyItem.fireInstantly = true;
 
     // LAN 联机：没有专门的图集美术字，用文字项（视觉上和「更多」那类一致）。
     // 进菜单后先取用户名，再开房 / 加入；会话切到 Freeplay 后不会断。
@@ -485,6 +563,9 @@ class MainMenuState extends MusicBeatState
     // `layoutMenuItems()` 只记了基础缩放，选中放大 / 节拍脉冲由每帧的 `updateMenuScale()`
     // 负责；首帧之前先同步写一次，免得入场动画期间菜单项还是 1.0 倍。
     applyMenuScaleImmediate();
+
+    // 从标题页 logo 交接进来：菜单列与版本信息不要「啪」地整屏弹出，做一次短距离归位/淡入。
+    if (titleHandoff) playTitleHandoffMenuIntro();
 
     resetCamStuff();
 
@@ -707,23 +788,45 @@ class MainMenuState extends MusicBeatState
   function createLogo():Void
   {
     logoBl = new FlxSprite(0, 0);
-    logoBl.frames = Paths.getSparrowAtlas('logoBumpin');
+    // 与标题页同一份图集解析：玩家在个性化里换了模组 logo 时，主菜单也用那张，
+    // 这样标题页 logo 飞过来接棒时是同一张图，不会在切换那一下换回原版。
+    final atlas = TitleState.loadTitleLogoAtlas();
+    if (atlas == null)
+    {
+      logoBl.visible = false;
+      add(logoBl);
+      return;
+    }
+    logoBl.frames = atlas.frames;
     // 不循环：每拍在 beatHit 里 force 重播一次，才跟得上音乐。
-    logoBl.animation.addByPrefix('bump', 'logo bumpin', 24, false);
+    logoBl.animation.addByPrefix('bump', atlas.prefix, 24, false);
     logoBl.animation.play('bump');
     logoBl.scrollFactor.set(LOGO_PARALLAX, LOGO_PARALLAX);
     logoBl.active = false;
 
-    final targetWidth:Float = FlxG.width * LOGO_WIDTH_RATIO;
-    final logoScale:Float = targetWidth / logoBl.frameWidth;
-    logoBl.scale.set(logoScale, logoScale);
+    final rest = logoRestTransform(logoBl.frameWidth, logoBl.frameHeight);
+    logoBl.scale.set(rest.scale, rest.scale);
     logoBl.updateHitbox();
+    logoBl.y = rest.y;
 
-    logoBl.y = Math.max(0, (FlxG.height - logoBl.height) * 0.5);
+    if (titleHandoff)
+    {
+      // 从标题页接棒：logo 已经由转场飞到落点上了，这里直接按同一位置/尺寸/动画帧落位，
+      // 不再从屏幕右侧重新飞一遍。
+      logoBl.x = rest.x;
+      if (titleHandoffLogoFrame >= 0 && logoBl.animation.curAnim != null)
+      {
+        final frameCount:Int = logoBl.animation.curAnim.numFrames;
+        if (frameCount > 0) logoBl.animation.curAnim.curFrame = titleHandoffLogoFrame % frameCount;
+      }
+      add(logoBl);
+      return;
+    }
+
     logoBl.x = FlxG.width + LOGO_OFFSCREEN_PADDING;
     add(logoBl);
 
-    FlxTween.tween(logoBl, {x: logoTargetX()}, 0.7, {ease: FlxEase.backOut});
+    FlxTween.tween(logoBl, {x: rest.x}, 0.7, {ease: FlxEase.backOut});
   }
 
   /**
@@ -1488,6 +1591,50 @@ class MainMenuState extends MusicBeatState
     }
   }
 
+  /**
+   * 从标题页 logo 交接进来时的一次性入场修饰：
+   * 菜单列从左侧 56px 逐项滑回原位，版本号与底板淡入。
+   */
+  function playTitleHandoffMenuIntro():Void
+  {
+    if (menuItems != null)
+    {
+      var index:Int = 0;
+      for (item in menuItems)
+      {
+        if (item == null)
+        {
+          index++;
+          continue;
+        }
+        final settleX:Float = MENU_LEFT_X;
+        item.x = settleX - 56;
+        FlxTween.tween(item, {x: settleX}, 0.26, {
+          ease: FlxEase.quartOut,
+          startDelay: 0.04 + index * 0.026,
+          onComplete: function(_:FlxTween) item.x = settleX
+        });
+        index++;
+      }
+    }
+
+    positionMoreIcon();
+
+    fadeInChrome(versionPanel, 0.24, 0.10);
+    fadeInChrome(chineseVersionText, 0.24, 0.10);
+    fadeInChrome(versionText, 0.24, 0.10);
+    fadeInChrome(engineVersionText, 0.24, 0.10);
+  }
+
+  function fadeInChrome(element:Null<FlxSprite>, duration:Float, delay:Float):Void
+  {
+    if (element == null) return;
+    final targetAlpha:Float = element.alpha;
+    if (targetAlpha <= 0) return;
+    element.alpha = 0;
+    FlxTween.tween(element, {alpha: targetAlpha}, duration, {ease: FlxEase.quadOut, startDelay: delay});
+  }
+
   function onMenuItemChange(selected:MenuListItem)
   {
     // 镜头固定不动（桌面/移动一致），选中反馈只改缩放。
@@ -1644,6 +1791,7 @@ class MainMenuState extends MusicBeatState
       // 把它的黑场淡入随机吃掉——「设置界面转场很割裂」有一半是这么来的。
       // `skipTransInForNextState()` 挂在 `preStateCreate` 上，按真实类型判断。
       FlatWipe.skipTransInForNextState();
+      FlatWipe.skipOutroForCurrentState();
 
       FlxG.switchState(state);
     });
@@ -1878,8 +2026,15 @@ class MainMenuState extends MusicBeatState
     startExitState(() -> new funkin.ui.options.OptionsState());
   }
 
+  /**
+   * 主菜单 → 标题页：logo 从右侧落点飞回标题页左上角并放大回原尺寸，
+   * 主菜单背景与菜单列淡出到黑，飞完那一刻切回 `TitleState` 并接棒（沿用动画帧）。
+   */
   function goBack():Void
   {
+    if (goingToTitle) return;
+    goingToTitle = true;
+
     uiStateMachine.transition(Exiting);
     rememberedSelectedIndex = menuItems?.selectedIndex ?? 0;
     FunkinSound.playOnce(Paths.sound('cancelMenu'));
@@ -1888,6 +2043,82 @@ class MainMenuState extends MusicBeatState
     FlatWipe.cancel();
 
     Cursor.hide();
-    FlxG.switchState(() -> new TitleState());
+
+    final speed:Float = titleTransitionSpeedScale();
+    final logoReady:Bool = logoBl != null && logoBl.exists && logoBl.visible && logoBl.frameWidth > 0;
+
+    // 「转场速度 = 关」或 logo 不可用：直接切回标题页。
+    if (speed <= 0 || !logoReady)
+    {
+      switchToTitle();
+      return;
+    }
+
+    // 冻结主菜单镜头（节拍跳动 / 鼠标视差），保证 logo 坐标与标题页 1:1 对齐。
+    menuBumpEnabled = false;
+    menuBumpBaseZoom = 1.0;
+    FlxG.camera.zoom = 1.0;
+    resetCamStuff();
+
+    final flightDur:Float = 0.66 * speed;
+    final fadeDur:Float = 0.30 * speed;
+
+    // 菜单列与界面装饰淡出（logo 单独飞回去，不跟着淡）。
+    if (menuItems != null)
+    {
+      for (item in menuItems)
+      {
+        if (item == null) continue;
+        FlxTween.tween(item, {alpha: 0}, fadeDur, {ease: FlxEase.quadIn});
+      }
+    }
+    for (element in menuChrome())
+    {
+      if (element == null || element == logoBl) continue;
+      FlxTween.tween(element, {alpha: 0}, fadeDur, {ease: FlxEase.quadIn});
+    }
+
+    // 背景淡到黑，露出标题页的纯黑底。
+    if (bg != null) FlxTween.tween(bg, {alpha: 0}, flightDur, {ease: FlxEase.quadInOut});
+    if (magenta != null) magenta.visible = false;
+
+    // 缩放锚点改到左上角（当前缩放下的视觉位置不变，见 `getGraphicBounds` 公式），
+    // 这样往返两个方向的缩放都以左上角为准，落点才会和标题页 logo 完全一致。
+    final flyingLogo:Null<FlxSprite> = logoBl;
+    if (flyingLogo == null)
+    {
+      switchToTitle();
+      return;
+    }
+    flyingLogo.origin.set(0, 0);
+    flyingLogo.offset.set(0, 0);
+
+    final dest = TitleState.titleLogoRestTransform();
+    FlxTween.tween(flyingLogo, {x: dest.x, y: dest.y, "scale.x": dest.scale, "scale.y": dest.scale}, flightDur, {
+      ease: FlxEase.cubeInOut,
+      onComplete: function(_:FlxTween)
+      {
+        final frame:Int = (flyingLogo.animation != null && flyingLogo.animation.curAnim != null) ? flyingLogo.animation.curAnim.curFrame : -1;
+        TitleState.prepareLogoHandoff(frame);
+        switchToTitle();
+      }
+    });
+  }
+
+  /** 切回标题页（跳过默认黑场转场；标题页会消费 logo 交接标记直接接棒）。 */
+  function switchToTitle():Void
+  {
+    SwitchCurtain.switchStateClean(() -> new TitleState());
+  }
+
+  static function titleTransitionSpeedScale():Float
+  {
+    return switch (Preferences.transitionSpeed)
+    {
+      case 'Off': 0.0;
+      case 'Fast': 0.65;
+      case 'Slow': 1.4;
+      default: 1.0;
+    };
   }
 }

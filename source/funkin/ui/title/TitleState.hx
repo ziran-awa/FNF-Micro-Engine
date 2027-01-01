@@ -1,6 +1,8 @@
 package funkin.ui.title;
 
 import flixel.FlxSubState;
+import flixel.FlxBasic;
+import flixel.FlxSprite;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxGroup;
 import flixel.input.gamepad.FlxGamepad;
@@ -65,6 +67,13 @@ class TitleState extends MusicBeatState
   override public function create():Void
   {
     super.create();
+
+    // 主菜单退回交接：消费一次（本实例据此沿用 logo 动画帧、跳过白光、让 GF/提示字淡入）。
+    arrivedFromMenu = pendingLogoHandoff;
+    handoffLogoFrame = pendingLogoFrame;
+    pendingLogoHandoff = false;
+    pendingLogoFrame = -1;
+
     swagShader = new ColorSwap();
 
     curWacky = FlxG.random.getObject(getIntroTextShit());
@@ -174,7 +183,15 @@ class TitleState extends MusicBeatState
    * 原版图集也读不到时**什么都不做**：`logoBl.frames = null` 会让 flixel 内部解引用崩掉，
    * 那是同一个函数里另一处 untested 的坑（原来的代码同样没防）。宁可不画 logo。
    */
-  function setupLogoAtlas():Void
+  /**
+   * 读标题页 / 主菜单共用的 logo 图集：优先「个性化」里选的模组 logo，读不到回退原版 `logoBumpin`。
+   *
+   * `TitleState.setupLogoAtlas()` 与 `MainMenuState.createLogo()` 都走这里 —— 玩家在个性化里
+   * 换了模组 logo 后，主菜单必须显示同一张，否则 logo 飞到落点、切 State 那一下会突然换图。
+   *
+   * @return `{frames, prefix}`；两份图集都读不到时返回 `null`（调用方自己隐藏 logo）。
+   */
+  public static function loadTitleLogoAtlas():Null<{frames:FlxAtlasFrames, prefix:String}>
   {
     final customId:String = Preferences.personalizedTitleLogo;
     var frames:Null<FlxAtlasFrames> = null;
@@ -192,16 +209,31 @@ class TitleState extends MusicBeatState
 
     if (frames == null)
     {
-      trace(' WARNING '.warning() + '[TitleState] Could not load "logoBumpin" either, the title logo will be hidden.');
+      trace(' WARNING '.warning() + '[TitleState] Could not load "logoBumpin" either, the logo will be hidden.');
+      return null;
+    }
+
+    final prefix:String = PersonalizationAssets.resolvePrefix(frames, 'logo bumpin', PersonalizationAssets.firstFramePrefix(frames));
+    return {frames: frames, prefix: prefix};
+  }
+
+  function setupLogoAtlas():Void
+  {
+    final atlas = loadTitleLogoAtlas();
+    if (atlas == null)
+    {
       logoBl.visible = false;
       return;
     }
 
-    final prefix:String = PersonalizationAssets.resolvePrefix(frames, 'logo bumpin', PersonalizationAssets.firstFramePrefix(frames));
-
-    logoBl.frames = frames;
-    logoBl.animation.addByPrefix('bump', prefix, 24);
+    logoBl.frames = atlas.frames;
+    logoBl.animation.addByPrefix('bump', atlas.prefix, 24);
     logoBl.animation.play('bump');
+    if (arrivedFromMenu && handoffLogoFrame >= 0 && logoBl.animation.curAnim != null)
+    {
+      final frameCount:Int = logoBl.animation.curAnim.numFrames;
+      if (frameCount > 0) logoBl.animation.curAnim.curFrame = handoffLogoFrame % frameCount;
+    }
   }
 
   /**
@@ -274,8 +306,10 @@ class TitleState extends MusicBeatState
     var bg:FunkinSprite = new FunkinSprite(-1).makeSolidColor(FlxG.width + 2, FlxG.height, FlxColor.BLACK);
     bg.screenCenter();
     add(bg);
+    titleBg = bg;
 
-    logoBl = new FunkinSprite(-150 + (FullScreenScaleMode.gameCutoutSize.x / 2.5), -100);
+    final logoRest = titleLogoRestTransform();
+    logoBl = new FunkinSprite(logoRest.x, logoRest.y);
     setupLogoAtlas();
     logoBl.shader = swagShader.shader;
     logoBl.updateHitbox();
@@ -306,6 +340,15 @@ class TitleState extends MusicBeatState
     add(memePic);
 
     add(titleText);
+
+    if (arrivedFromMenu)
+    {
+      // 从主菜单退回：GF 与提示文字短淡入，避免在切换那帧突然出现。
+      gfDance.alpha = 0;
+      titleText.alpha = 0;
+      FlxTween.tween(gfDance, {alpha: 1}, 0.26, {ease: FlxEase.quadOut});
+      FlxTween.tween(titleText, {alpha: 1}, 0.26, {ease: FlxEase.quadOut, startDelay: 0.05});
+    }
 
     if (!initialized) // Fix an issue where returning to the credits would play a black screen.
     {
@@ -417,6 +460,38 @@ class TitleState extends MusicBeatState
 
   var transitioning:Bool = false;
 
+  /** 已经进入「标题页 → 主菜单」转场（含 logo 飞行动画），防止连按 / 定时器重复触发。 */
+  var menuTransitionStarted:Bool = false;
+
+  /** 标题页的黑色整屏底（`startIntro()` 里创建），转场时用来定位插入主菜单背景的层级。 */
+  var titleBg:Null<FunkinSprite> = null;
+
+  // ---- 主菜单 logo 飞回标题页的交接（MainMenuState → TitleState）----
+  static var pendingLogoHandoff:Bool = false;
+  static var pendingLogoFrame:Int = -1;
+  var arrivedFromMenu:Bool = false;
+  var handoffLogoFrame:Int = -1;
+
+  /**
+   * 主菜单的 logo 已飞回标题页的落点：告诉下一次 `TitleState` 创建时直接接棒
+   *（沿用动画帧、不播白色闪光，GF/提示字淡入）。
+   */
+  public static function prepareLogoHandoff(animFrame:Int = -1):Void
+  {
+    pendingLogoHandoff = true;
+    pendingLogoFrame = animFrame;
+  }
+
+  /** 标题页 logo 的静止落位（左上角与缩放）。标题页自身与主菜单退回转场共用同一份公式。 */
+  public static function titleLogoRestTransform():{x:Float, y:Float, scale:Float}
+  {
+    return {
+      x: -150 + (FullScreenScaleMode.gameCutoutSize.x / 2.5),
+      y: -100,
+      scale: 1.0
+    };
+  }
+
   override function update(elapsed:Float):Void
   {
     FlxG.bitmapLog.add(FlxG.camera.buffer);
@@ -509,10 +584,91 @@ class TitleState extends MusicBeatState
     super.update(elapsed);
   }
 
+  /**
+   * 标题页 → 主菜单：标题页的大 logo 滑到主菜单右侧的落点，其余装饰淡出、主菜单背景淡入，
+   * 飞完那一刻切换 State 并由 `MainMenuState.prepareLogoHandoff()` 直接接棒（不再重播飞入）。
+   */
   function moveToMainMenu():Void
   {
-    // 清缓存是同步重活，挪进帘幕盖住之后的回调里 —— 那是这段路上唯一可能卡一下的地方。
-    FlatWipe.leaveTo(() ->
+    if (menuTransitionStarted) return;
+    menuTransitionStarted = true;
+
+    final speed:Float = titleTransitionSpeedScale();
+    final logoReady:Bool = logoBl != null
+      && logoBl.exists
+      && logoBl.visible
+      && logoBl.frameWidth > 0
+      && logoBl.animation != null
+      && logoBl.animation.curAnim != null;
+
+    // 「转场速度 = 关」或标题 logo 不可用：直接切到主菜单（走它原本的入场）。
+    if (speed <= 0 || !logoReady)
+    {
+      switchToMainMenu();
+      return;
+    }
+
+    // 冻结标题页的节拍镜头并归位相机，保证 logo 的屏幕坐标与主菜单 1:1 对得上。
+    menuBumpEnabled = false;
+    FlxG.camera.zoom = 1.0;
+    FlxG.camera.scroll.set(0, 0);
+    funkin.ui.MenuBump.reset();
+    // 主菜单的 logo 没有换色 shader；清掉标题页的 ColorSwap，避免颜色不一致。
+    logoBl.shader = null;
+
+    final flightDur:Float = 0.72 * speed;
+    final bgFadeDur:Float = 0.42 * speed;
+
+    // 主菜单背景先在标题页里淡入（与 MainMenuState.createMenuBackgroundSprite() 同一份布局），
+    // 切过去时背景已在原位，不闪黑。
+    final menuBg:FlxSprite = MainMenuState.createMenuBackgroundSprite();
+    menuBg.alpha = 0;
+    final bgHost:Null<FlxBasic> = titleBg;
+    final bgIndex:Int = bgHost != null ? members.indexOf(bgHost) : -1;
+    insert(bgIndex >= 0 ? bgIndex + 1 : 0, menuBg);
+    FlxTween.tween(menuBg, {alpha: 1}, bgFadeDur, {ease: FlxEase.quadInOut, startDelay: 0.04 * speed});
+
+    // 标题页自己的 GF 与提示文字淡出（只做简单 alpha，不加多余效果）。
+    for (element in [gfDance, titleText])
+    {
+      if (element == null) continue;
+      FlxTween.tween(element, {alpha: 0}, 0.22 * speed, {ease: FlxEase.quadInOut});
+    }
+
+    // 缩放锚点改到左上角（当前 scale = 1，视觉位置不变）。默认锚点是 frame 中心：
+    // 那样缩小后视觉左/上边会往中心收半个「缩放差」，落点就会比主菜单 logo 偏几十像素。
+    logoBl.origin.set(0, 0);
+    logoBl.offset.set(0, 0);
+
+    // logo 从标题页位置滑到主菜单右侧落点，同时缩到主菜单的尺寸。
+    final rest = MainMenuState.logoRestTransform(logoBl.frameWidth, logoBl.frameHeight);
+    FlxTween.tween(logoBl, {x: rest.x, y: rest.y, "scale.x": rest.scale, "scale.y": rest.scale}, flightDur, {
+      ease: FlxEase.cubeInOut,
+      onComplete: function(_:FlxTween)
+      {
+        final frame:Int = (logoBl != null && logoBl.animation != null && logoBl.animation.curAnim != null) ? logoBl.animation.curAnim.curFrame : -1;
+        MainMenuState.prepareLogoHandoff(frame);
+        switchToMainMenu();
+      }
+    });
+  }
+
+  /** 标题页的转场速度倍率（跟随设置里的「转场速度」档位）。 */
+  static function titleTransitionSpeedScale():Float
+  {
+    return switch (Preferences.transitionSpeed)
+    {
+      case 'Off': 0.0;
+      case 'Fast': 0.65;
+      case 'Slow': 1.4;
+      default: 1.0;
+    };
+  }
+
+  /** 直接切到主菜单（跳过默认黑场转场；清缓存留在构建回调里）。 */
+  function switchToMainMenu():Void
+  {
+    funkin.ui.transition.SwitchCurtain.switchStateClean(() ->
     {
       funkin.FunkinMemory.purgeCache();
       return new MainMenuState();
@@ -747,7 +903,8 @@ class TitleState extends MusicBeatState
   {
     if (!skippedIntro)
     {
-      FlxG.camera.flash(FlxColor.WHITE, initialized ? 1 : 4);
+      // 从主菜单连续退回时不要闪一下白屏（转场本身已经把 logo 接回来了）。
+      if (!arrivedFromMenu) FlxG.camera.flash(FlxColor.WHITE, initialized ? 1 : 4);
 
       if (credGroup != null) remove(credGroup);
       skippedIntro = true;

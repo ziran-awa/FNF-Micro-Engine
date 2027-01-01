@@ -204,11 +204,30 @@ class FlatWipe
    * 「从某个界面离开，去下一个 State」的标准写法：
    * 黑幕淡出到全黑 → 按目标类型决定要不要跳过它的 `transIn` → `switchState()`。
    */
+  /**
+   * 让**当前 State** 立即结束 `startOutro()`，不再播放 `transOut` 瓦片黑场。
+   *
+   * `FlxG.switchState()` 默认会先走 `FlxTransitionableState.startOutro()`（开一个 `Transition`
+   * 子状态播 `transOut`，播完才设 `_nextState`）。我们已经用帘幕盖住屏幕了，再播一层 `transOut`
+   * 只会平白多等一截时间。注意 `hasTransOut == false` 时 `startOutro` 不会消费
+   * `skipNextTransOut` 标记，所以必须只在 `hasTransOut` 为真时才设，避免泄漏给下一个 State。
+   */
+  public static function skipOutroForCurrentState():Void
+  {
+    final current:Null<FlxState> = FlxG.state;
+    if (current != null && Std.isOfType(current, FlxTransitionableState))
+    {
+      final ts:FlxTransitionableState = cast current;
+      if (ts.hasTransOut) FlxTransitionableState.skipNextTransOut = true;
+    }
+  }
+
   public static function leaveTo(next:Void->FlxState, duration:Float = DEFAULT_COVER):Void
   {
     coverState(duration, () ->
     {
       skipTransInForNextState();
+      skipOutroForCurrentState();
 
       // ★ 黑幕完全盖住之后才收掉旧 State 的持久化标记。
       // 主菜单打开 Freeplay 时把自己设成 `persistentDraw = true`（当背景用），正常退出靠

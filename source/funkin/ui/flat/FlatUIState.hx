@@ -1,6 +1,9 @@
 package funkin.ui.flat;
 
 import flixel.FlxG;
+import flixel.FlxSprite;
+import flixel.tweens.FlxEase;
+import flixel.tweens.FlxTween;
 import haxe.ui.backend.flixel.UIState;
 import haxe.ui.components.Button;
 import haxe.ui.components.Label;
@@ -9,6 +12,7 @@ import haxe.ui.containers.HBox;
 import haxe.ui.containers.VBox;
 import haxe.ui.core.Component;
 import haxe.ui.events.MouseEvent;
+import funkin.ui.mainmenu.MainMenuState;
 import funkin.ui.transition.FlatWipe;
 
 /**
@@ -49,9 +53,16 @@ class FlatUIState extends UIState
     super();
   }
 
+  /// 整屏底图（和主菜单同一张 `menuBG`，含个性化里选的模组背景）。
+  var flatBg:Null<FlxSprite> = null;
+
+  /// 根组件压在底图上的暗色蒙版不透明度：底图透出来但压暗，保证侧栏透明文字/标题的对比度。
+  static inline final FLAT_BG_SCRIM_OPACITY:Float = 0.55;
+
   override function create():Void
   {
     super.create();
+    flatCreateBackground();
     flatStyleRoot();
     // 整页淡入（HaxeUI 的 opacity 过渡）。以前是瞬间出现，切换分类时观感很生硬。
     FlatUI.fadeIn(root);
@@ -67,7 +78,24 @@ class FlatUIState extends UIState
   }
 
   /**
-   * 整屏暗底：背景图只作为隐约的底纹，保证任何地图上文字都有对比度。
+   * 整页底图：与主菜单同款的那张 `menuBG`（原版图或个性化里选的模组背景）。
+   *
+   * 必须插在 HaxeUI 根组件**之前**：HaxeUI 的组件都是独立 sprite，越早加入画得越靠后，
+   * 否则底图会盖在整页控件上面。
+   */
+  function flatCreateBackground():Void
+  {
+    flatBg = MainMenuState.createMenuBackgroundCover();
+    final rootIndex:Int = members.indexOf(root);
+    insert(rootIndex >= 0 ? rootIndex : 0, flatBg);
+    // 和 HaxeUI 根组件的淡入（`FlatUI.fadeIn(root)`）一起出现，别让底图单独「啪」一下。
+    flatBg.alpha = 0;
+    FlxTween.tween(flatBg, {alpha: 1}, 0.2, {ease: FlxEase.quadOut});
+  }
+
+  /**
+   * 整屏暗底：根组件铺一层半透明暗色蒙版压住底图亮度（不像以前那样把底图完全盖死），
+   * 侧栏透明文字、标题与卡片之间仍保持对比度。
    */
   function flatStyleRoot():Void
   {
@@ -77,9 +105,7 @@ class FlatUIState extends UIState
     root.customStyle.fontName = FlatUI.FONT;
     root.customStyle.fontSize = 20;
     root.customStyle.backgroundColor = FlatUI.BG;
-    // Win11 的窗口底是**不透明**的：之前 0.88 会让整个页面透出后面的游戏画面，
-    // 观感上就是「微微透明」，与参考图不一致。
-    root.customStyle.backgroundOpacity = 1.0;
+    root.customStyle.backgroundOpacity = FLAT_BG_SCRIM_OPACITY;
   }
 
   function flatApplyFont(component:Component):Void

@@ -6812,7 +6812,9 @@ class ChartEditorState extends UIState // UIState derives from MusicBeatState
     // （由 `FlxG.signals.preUpdate` 自驱，不经过任何会被 `globalManager.clear()` 清掉的
     // 管理器），那时 HaxeUI 的 onClick 调用栈早就返回了，销毁组件树不会踩到 `Screen`。
     criticalFailure = true;
-    FlatWipe.leaveTo(() -> new MainMenuState());
+    // 扁平快速淡出：纯黑幕（不播标题/进度面板），挂在 stage 自驱，不依赖已停更的编辑器 update()；
+    // `leaveTo` 会按目标类型处理好 `skipNextTransIn`，主菜单进来后自动揭开淡入。
+    FlatWipe.leaveTo(() -> new MainMenuState(), 0.16);
   }
 
   /**
@@ -7704,7 +7706,22 @@ class ChartEditorState extends UIState // UIState derives from MusicBeatState
    */
   function resumeEditorUiAfterPlaytest():Void
   {
-    if (this.root != null) this.root.show();
+    if (this.root == null) return;
+    // 只有试玩前确实隐藏过 root 才做淡入（普通弹窗关闭不会误触发整屏闪动）。
+    if (this.root.hidden)
+    {
+      this.root.show();
+      final targetRoot:haxe.ui.core.Component = this.root;
+      targetRoot.alpha = 0.0;
+      flixel.tweens.FlxTween.num(0.0, 1.0, 0.24, {ease: flixel.tweens.FlxEase.cubeOut}, function(t:Float)
+      {
+        targetRoot.alpha = t;
+      });
+    }
+    else
+    {
+      this.root.show();
+    }
   }
 
   /**

@@ -34,7 +34,7 @@ class Project extends HXProject
    */
   static final VERSION:String = "0.8.5";
   static final CN_VERSION:String = "1.1.0";
-  static final ENGINE_VERSION:String = "0.2.1";
+  static final ENGINE_VERSION:String = "0.2.1+";
 
   /**
    * The build's number and version code.

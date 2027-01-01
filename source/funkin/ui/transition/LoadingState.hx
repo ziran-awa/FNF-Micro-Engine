@@ -533,7 +533,7 @@ class LoadingState extends MusicBeatSubState
     final cy:Float = size * 0.5;
     final rOuter:Float = size * 0.5;
     final rInner:Float = rOuter - SPINNER_THICKNESS;
-    final colorRGB:Int = 0x000000;
+    final colorRGB:Int = 0xFFFFFF;
 
     for (py in 0...size)
     {
@@ -629,7 +629,22 @@ class LoadingState extends MusicBeatSubState
     {
       final action = customAction;
       customAction = null;
-      action();
+      // 原实现直接 `action()`（内部常是裸 `FlxG.switchState`），LoadingState 进度走满后毫无收尾地硬切。
+      // 先用 stage 层帘幕盖稳，再执行切换动作，最后淡入目标界面；跳过目标 `transIn` 与旧 `transOut` 避免双转场。
+      FlatWipe.coverState(0.18, function()
+      {
+        FlatWipe.skipTransInForNextState();
+        FlatWipe.skipOutroForCurrentState();
+        try
+        {
+          action();
+        }
+        catch (e:Dynamic)
+        {
+          trace('[LoadingState] custom transition action failed: $e');
+        }
+        FlatWipe.reveal(0.3);
+      });
       return;
     }
 
@@ -746,7 +761,14 @@ class LoadingState extends MusicBeatSubState
   {
     final state = new LoadingState(() -> new flixel.FlxState(), false, null, action);
     final d:Float = duration == null ? 0.85 : duration;
-    state.customDuration = d;
+    final mul:Float = switch (funkin.Preferences.transitionSpeed)
+    {
+      case 'Off': 0.05;
+      case 'Fast': 0.6;
+      case 'Slow': 1.5;
+      default: 1.0;
+    };
+    state.customDuration = d * mul;
     FlxG.switchState(state);
   }
 

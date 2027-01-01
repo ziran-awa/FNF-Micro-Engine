@@ -325,7 +325,7 @@ class CneRuntime
 		currentSourceDifficulty = null;
 		currentSourceVariation = null;
 		funkin.play.SourceSongSettings.clear();
-		final ok:Bool = funkin.system.SourceMenuOverlay.switchTo(function()
+		final ok:Bool = funkin.system.SourceMenuOverlay.switchToThemed(function()
 		{
 			preparePaths();
 			linkModsForMenu();
@@ -342,6 +342,9 @@ class CneRuntime
 		}, function()
 		{
 			return new codename.funkin.menus.MainMenuState();
+		}, null, 'cne', false, function()
+		{
+			sourceMenuReturnState = null;
 		});
 		if (!ok) sourceMenuReturnState = null;
 		return ok;
@@ -353,13 +356,13 @@ class CneRuntime
 		if (sourceMenuReturnState == null) return false;
 		final factory:Void->flixel.FlxState = sourceMenuReturnState;
 		sourceMenuReturnState = null;
-		funkin.system.SourceMenuOverlay.switchTo(function()
+		funkin.system.SourceMenuOverlay.switchToThemed(function()
 		{
 			restoreFrontend();
 		}, function()
 		{
 			return factory != null ? factory() : new funkin.ui.mainmenu.MainMenuState();
-		});
+		}, null, 'cne', true);
 		return true;
 	}
 

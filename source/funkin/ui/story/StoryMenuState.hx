@@ -25,6 +25,9 @@ import funkin.save.Save.SaveScoreData;
 import funkin.ui.ContentSourceTabs;
 import funkin.ui.mainmenu.MainMenuState;
 import funkin.ui.transition.FlatWipe;
+import funkin.ui.transition.FlatExit;
+import funkin.ui.transition.FlatExit.ExitSpec;
+import funkin.ui.transition.SwitchCurtain;
 import funkin.ui.MusicBeatState;
 import funkin.ui.transition.LoadingState;
 import funkin.ui.transition.stickers.StickerSubState;
@@ -52,6 +55,8 @@ class StoryMenuState extends MusicBeatState
   var highScoreLerp:Int = 12345678;
 
   var exitingMenu:Bool = false;
+  /** 扁平退出中：冻结本 State 的 update，位置由 `FlatExit` 接管。 */
+  var flatExiting:Bool = false;
   var selectedLevel:Bool = false;
 
   //
@@ -131,8 +136,8 @@ class StoryMenuState extends MusicBeatState
 
   var stickerSubState:StickerSubState;
 
-  static var rememberedLevelId:Null<String> = null;
-  static var rememberedDifficulty:Null<String> = Constants.DEFAULT_DIFFICULTY;
+  public static var rememberedLevelId:Null<String> = null;
+  public static var rememberedDifficulty:Null<String> = Constants.DEFAULT_DIFFICULTY;
 
   public function new(?stickers:StickerSubState = null)
   {
@@ -262,6 +267,31 @@ class StoryMenuState extends MusicBeatState
     refresh();
 
     createSourceTabs();
+
+    // 扁平控件飞入转场已经把周标题、难度选择器等主体控件飞到落位：这里直接钉到 targetY，
+    // 跳过 LevelTitle 从列表初始位置缓动过来的那一段，也取消难度贴图的小跳变，保证交叉淡化不跳位。
+    if (funkin.ui.transition.FlatFlyIn.consumeHandoff('story'))
+    {
+      // 分数与周标题直接给稳定值，免得接棒后高分数字从 12345678 再滚一次。
+      highScoreLerp = highScore;
+      scoreText.text = '关卡分数: ${flixel.util.FlxStringUtil.formatMoney(highScoreLerp, false, true)}';
+      levelTitleText.text = currentLevel != null ? currentLevel.getTitle() : '这个来源下没有周';
+      levelTitleText.updateHitbox();
+      levelTitleText.x = FlxG.width - (levelTitleText.width + Math.max(10, FullScreenScaleMode.gameNotchSize.x));
+
+      for (item in levelTitles.members)
+      {
+        if (item != null) item.y = item.targetY;
+      }
+      if (difficultySprite != null)
+      {
+        FlxTween.cancelTweensOf(difficultySprite);
+        difficultySprite.alpha = 1;
+        var ref:Null<FlxSprite> = difficultySprites.get(Constants.DEFAULT_DIFFICULTY);
+        if (ref == null) ref = difficultySprite;
+        difficultySprite.y = leftDifficultyArrow.y + 10 - (difficultySprite.height - ref.height) * 0.5;
+      }
+    }
 
     #if FEATURE_DISCORD_RPC
     // Updating Discord Rich Presence
@@ -504,6 +534,7 @@ class StoryMenuState extends MusicBeatState
 
   override function update(elapsed:Float):Void
   {
+    if (flatExiting) return;
     super.update(elapsed);
 
     Conductor.instance.update(FlxG.sound?.music?.time ?? 0.0);
@@ -948,9 +979,34 @@ class StoryMenuState extends MusicBeatState
 
     exitingMenu = true;
     FlxG.keys.enabled = false;
-    // 主菜单入口是帘幕，回去也统一走帘幕（`leaveTo` 会替 `MainMenuState` 跳过黑场淡入）。
-    FlatWipe.leaveTo(() -> new MainMenuState());
     FunkinSound.playOnce(Paths.sound('cancelMenu'));
+
+    // 扁平退出：Story 主体控件按进入的反方向加速滑出，全部滑完再切回主菜单（不播文字面板/光效）。
+    final exitSpecs:Array<ExitSpec> = [];
+    if (sourceTabs != null) exitSpecs.push({root: sourceTabs, dx: 0, dy: -64, delay: 0.0, dur: 0.22});
+    if (scoreText != null) exitSpecs.push({root: scoreText, dx: 0, dy: -56, delay: 0.0, dur: 0.22});
+    if (levelTitleText != null) exitSpecs.push({root: levelTitleText, dx: 0, dy: -56, delay: 0.0, dur: 0.22});
+    if (tracklistText != null) exitSpecs.push({root: tracklistText, dx: -110, dy: 0, delay: 0.02, dur: 0.24});
+    if (levelTitles != null)
+    {
+      for (item in levelTitles.members)
+      {
+        if (item != null) exitSpecs.push({root: item, dx: 0, dy: 100, delay: 0.02, dur: 0.26});
+      }
+    }
+    if (leftDifficultyArrow != null && leftDifficultyArrow.visible)
+      exitSpecs.push({root: leftDifficultyArrow, dx: 90, dy: 0, delay: 0.02, dur: 0.24});
+    if (rightDifficultyArrow != null && rightDifficultyArrow.visible)
+      exitSpecs.push({root: rightDifficultyArrow, dx: 90, dy: 0, delay: 0.02, dur: 0.24});
+    if (difficultySprite != null)
+      exitSpecs.push({root: difficultySprite, dx: 90, dy: 0, delay: 0.02, dur: 0.24});
+
+    flatExiting = true;
+
+    FlatExit.run(exitSpecs, () ->
+    {
+      SwitchCurtain.switchStateClean(() -> new MainMenuState());
+    }, 0.27);
   }
 
   /**

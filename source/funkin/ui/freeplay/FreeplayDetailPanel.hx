@@ -155,6 +155,9 @@ class FreeplayDetailPanel extends FlxSpriteGroup
   public final panelWidth:Int;
   public final panelHeight:Int;
 
+  /** 面板静止时的 X（防止 playOpen 连续触发时每次累减 26px）。 */
+  var restX:Float = 0;
+
   /** 当前主色调（角色图标的血量色）。`-1` 表示还没设过。 */
   var accentColor:Int = -1;
 
@@ -227,6 +230,7 @@ class FreeplayDetailPanel extends FlxSpriteGroup
 
     panelWidth = width;
     panelHeight = height;
+    restX = x;
 
     scrollFactor.set(0, 0);
 
@@ -869,9 +873,17 @@ class FreeplayDetailPanel extends FlxSpriteGroup
   // 演出
   // ------------------------------------------------------------------
 
+  /** 直接落位（控件飞入转场已在切 State 前播完面板飞入时使用）。 */
+  public function snapOpen():Void
+  {
+    FlxTween.cancelTweensOf(this);
+    alpha = 1;
+    x = restX;
+  }
+
   public function playOpen(?delay:Float = 0.0):Void
   {
-    final targetX:Float = x;
+    final targetX:Float = restX;
 
     alpha = 0;
     x = targetX - 26;

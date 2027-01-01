@@ -142,6 +142,17 @@ class FreeplayBottomBar extends FlxSpriteGroup
     FlxTween.tween(this, {alpha: 1}, ENTER_DURATION * 0.8, {ease: FlxEase.quadOut, startDelay: delay});
   }
 
+  /** 直接落位（控件飞入转场接管入场时，不再播从底部滑上的补间）。 */
+  public function snapEntered():Void
+  {
+    FlxTween.cancelTweensOf(this);
+    entered = true;
+    dismissed = false;
+    visible = true;
+    alpha = 1;
+    y = FlxG.height - RESERVED_HEIGHT;
+  }
+
   public function playExit(duration:Float = 0.3):Void
   {
     if (dismissed) return;

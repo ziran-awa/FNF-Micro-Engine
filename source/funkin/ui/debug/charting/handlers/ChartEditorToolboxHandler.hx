@@ -15,6 +15,8 @@ import funkin.ui.debug.charting.toolboxes.ChartEditorFreeplayToolbox;
 import funkin.ui.debug.charting.toolboxes.ChartEditorEventDataToolbox;
 import funkin.ui.debug.charting.toolboxes.ChartEditorNoteDataToolbox;
 import funkin.ui.debug.charting.toolboxes.ChartEditorDifficultyToolbox;
+import flixel.tweens.FlxTween;
+import flixel.tweens.FlxEase;
 
 /**
  * Static functions which handle building themed UI elements for a provided ChartEditorState.
@@ -23,6 +25,19 @@ import funkin.ui.debug.charting.toolboxes.ChartEditorDifficultyToolbox;
 @:access(funkin.ui.debug.charting.ChartEditorState)
 class ChartEditorToolboxHandler
 {
+  /** 每个工具箱当前的显隐补间（连续开关时取消旧补间，避免两个补间抢 alpha）。 */
+  static var toolboxTweens:Map<String, FlxTween> = [];
+
+  static function cancelToolboxTween(id:String):Void
+  {
+    final tw:Null<FlxTween> = toolboxTweens.get(id);
+    if (tw != null)
+    {
+      toolboxTweens.remove(id);
+      if (tw.active) tw.cancel();
+    }
+  }
+
   public static function setToolboxState(state:ChartEditorState, id:String, shown:Bool):Void
   {
     if (shown)
@@ -43,7 +58,30 @@ class ChartEditorToolboxHandler
 
     if (toolbox != null)
     {
-      toolbox.showDialog(false);
+      // 显隐补间：只在未挂载时才真正 showDialog，避免重复挂载触发重排；
+      // 关闭途中又打开时取消淡出补间并淡回，不会触发 DIALOG_CLOSED。
+      cancelToolboxTween(id);
+      toolbox.customStyle.pointerEvents = 'auto';
+
+      final wasMounted:Bool = toolbox.parentComponent != null;
+      if (!wasMounted)
+      {
+        toolbox.alpha = 1;
+        toolbox.showDialog(false);
+      }
+
+      final startAlpha:Float = wasMounted ? toolbox.alpha : 0.0;
+      toolbox.alpha = startAlpha;
+      final tw:FlxTween = FlxTween.num(startAlpha, 1.0, 0.18, {ease: FlxEase.cubeOut}, function(t:Float)
+      {
+        if (toolbox != null) toolbox.alpha = t;
+      });
+      tw.onComplete = function(_:FlxTween)
+      {
+        if (toolboxTweens.get(id) == tw) toolboxTweens.remove(id);
+        if (toolbox != null) toolbox.alpha = 1;
+      };
+      toolboxTweens.set(id, tw);
 
       state.playSound(Paths.sound('chartingSounds/openWindow'));
 
@@ -87,7 +125,34 @@ class ChartEditorToolboxHandler
 
     if (toolbox != null)
     {
-      toolbox.hideDialog(DialogButton.CANCEL);
+      // 关闭：先播放 0.14s 淡出（期间屏蔽指针事件，防止误点），结束后再走原 hideDialog
+      // （保证 DIALOG_CLOSED 与菜单勾选项同步照常触发）。
+      cancelToolboxTween(id);
+
+      if (toolbox.parentComponent != null)
+      {
+        toolbox.customStyle.pointerEvents = 'none';
+        final tw:FlxTween = FlxTween.num(toolbox.alpha, 0.0, 0.14, {ease: FlxEase.quadIn}, function(t:Float)
+        {
+          if (toolbox != null) toolbox.alpha = t;
+        });
+        tw.onComplete = function(_:FlxTween)
+        {
+          if (toolboxTweens.get(id) == tw) toolboxTweens.remove(id);
+          if (toolbox != null)
+          {
+            toolbox.alpha = 1;
+            toolbox.customStyle.pointerEvents = 'auto';
+            if (toolbox.parentComponent != null) toolbox.hideDialog(DialogButton.CANCEL);
+          }
+        };
+        toolboxTweens.set(id, tw);
+      }
+      else
+      {
+        toolbox.alpha = 1;
+        toolbox.customStyle.pointerEvents = 'auto';
+      }
 
       state.playSound(Paths.sound('chartingSounds/exitWindow'));
 
@@ -136,8 +201,17 @@ class ChartEditorToolboxHandler
 
   public static function hideAllToolboxes(state:ChartEditorState):Void
   {
+    final pendingIds:Array<String> = [for (k in toolboxTweens.keys()) k];
+    for (id in pendingIds) cancelToolboxTween(id);
+    toolboxTweens.clear();
+
     for (toolbox in state.activeToolboxes.values())
     {
+      if (toolbox != null)
+      {
+        toolbox.alpha = 1;
+        toolbox.customStyle.pointerEvents = 'auto';
+      }
       toolbox.hideDialog(DialogButton.CANCEL);
     }
   }
