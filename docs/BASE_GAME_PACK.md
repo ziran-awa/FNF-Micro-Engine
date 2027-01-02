@@ -105,7 +105,7 @@ Codename 无元数据、AssetsMod `assetsmod.json`），判据是 `basegame.json
 
 ### 模组菜单里的图标
 
-`mods/basegame/_polymod_icon.png`，120×120，来源 `art/icons/bf-iOS-Default-60x60@2x.png`，
+`mods/basegame/_polymod_icon.png`，120×120，来源 `art/icons/ios/AppIcon-120.png`（自制图标），
 `apply` 时由 `ensure_icon()` 自动复制。
 
 `ModRegistry.iconBytesOf()` 对**非 Psych** 格式只认这一个文件名（Psych 用 `pack.png`），

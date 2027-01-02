@@ -15,10 +15,10 @@
 | 引擎版本 | `0.1.0` | `project.hxp` `ENGINE_VERSION` |
 | 包名 / 可执行文件 | `micro.engine.fnf` / `Funkin.exe` | `project.hxp` |
 | 语言 / 框架 | Haxe 4.3.x + HaxeFlixel（Lime/OpenFL 后端） | — |
-| 主源码目录 | `source/`（仅此目录参与编译） | `project.hxp` `SOURCE_DIR` |
+| 主源码目录 | `source/`；另编译 Codename 与 Psych 兼容源码 | `project.hxp` |
 | 主要魔改方向 | ① 中文本地化与中文字体 ② Psych Engine 模组兼容层（Lua） ③ HaxeUI 设置/模组管理界面 ④ 界面精简 | — |
 
-**重要约定**：仓库中的 `source-p/` 是 Psych Engine 源码参考（用于行为对齐与排查差异），**不参与编译**；编译只包含 `source/`。
+**重要约定**：`source-p/` 是 Psych Engine 源码，并由 `project.hxp` 加入编译路径以提供模组兼容功能。`source-p073/`、`source-nf/` 和 `source-originFunkin/` 是被 `.gitignore` 排除的本地参考副本，不参与编译。
 
 ---
 
@@ -65,7 +65,7 @@
 funkin/
 ├── project.hxp              # Lime 构建脚本：元数据、资源库、宏开关、平台配置
 ├── hmm.json                 # Haxe 依赖锁定
-├── source/                  # ★ 主源码（唯一参与编译）
+├── source/                  # ★ 主源码
 │   ├── Main.hx              # 入口：CrashHandler → FlxGame → InitState
 │   ├── Prebuild.hx          # 构建前钩子（生成资源清单等）
 │   ├── Postbuild.hx         # 构建后钩子（打包复制等）
@@ -91,13 +91,16 @@ funkin/
 │       ├── save/            # ★ 存档系统（Save + 迁移）
 │       ├── ui/              # ★ 界面层（全部菜单状态与基础框架类）
 │       └── util/            # 工具（Log、MathUtil、SortUtil、HapticUtil 等）
-├── source-p/                # Psych Engine 参考源码（不编译，仅供比对）
+├── source-p/                # Psych Engine 源码（参与编译，提供兼容功能）
+├── source-codename-engine/  # Codename Engine 源码（参与编译）
+├── source-cne-libs/         # Codename 编译依赖（参与编译）
 ├── assets/                  # 游戏资源（preload/shared/week1..weekend1/songs…）
 ├── mods/                    # 运行时模组目录（Polymod 扫描根）
 ├── example_mods/            # 示例模组（introMod / luaApiTest / testing123）
 ├── docs/                    # 官方文档（COMPILING.md 等）
 ├── export/                  # 构建产物（debug/release）
-└── tools/ art/ scripts/     # 美术源文件、构建脚本
+├── art/                     # 自制图标（icons/）与本地化字幕（subtitles/）
+└── tools/ scripts/          # 构建脚本与打包工具
 ```
 
 ---
@@ -428,5 +431,5 @@ lime test windows -debug
 - 给 `MusicBeatState`/`FreeplayState` 新增字段时必须与相邻字段一起声明，否则 hxcpp 编译失败。
 - HaxeUI 组件加入 `FlxState` 后需显式 `refresh()` 才会正确按 zIndex 排序，避免被背景层遮挡。
 - HaxeUI 中文字体必须通过 `customStyle.fontName` 指定有效资源路径字体（Atlas.ttf → `MiSans Bold`；Lua/hscript 侧仍可用注册的 `VcrCnFont`），否则中文显示为方框；弹层层（下拉列表）需 `FlatUI.initStyles()` 全局样式兜底。
-- `source-p/` 仅作 Psych 行为比对参考，勿在其中修改代码——它不参与编译。
+- `source-p/` 会参与编译；修改 Psych 兼容行为前，确认变更与上游许可及来源声明一致。
 - 修改后快速类型检查：`haxe export/release/windows/haxe/debug.hxml`（在仓库根目录执行，复用上次 lime 生成的编译参数）。

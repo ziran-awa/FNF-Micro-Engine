@@ -1591,10 +1591,10 @@ class Project extends HXProject
     addContentAssetPath("assets/sserafim", "assets/sserafim", "sserafim", ["*"], exclude, shouldEmbed, "assets");
 
     // Art asset library (where README pulls from)
+    // 原版 art/readme.txt（打包为 "do NOT readme.txt"）已随原版美术一并移除，这里只剩 LICENSE.md。
     var shouldEmbedArt = false;
     var shouldPreloadArt = false;
     addAssetLibrary("art", shouldEmbedArt, shouldPreloadArt);
-    addAsset("art/readme.txt", "do NOT readme.txt", "art", shouldEmbedArt);
     addAsset("LICENSE.md", "LICENSE.md", "art", shouldEmbedArt);
 
     if (shouldEmbed)
@@ -1710,16 +1710,18 @@ class Project extends HXProject
       // addIcon("art/icons/icon32_noalpha.png", 32);
       // addIcon("art/icons/icon64_noalpha.png", 64);
       // addIcon("art/icons/iconOG_noalpha.png");
-      addIcon("art/icons/bf-iOS-Default-20x20@2x.png", 40);
-      addIcon("art/icons/bf-iOS-Default-20x20@3x.png", 60);
-      addIcon("art/icons/bf-iOS-Default-29x29.png", 29);
-      addIcon("art/icons/bf-iOS-Default-29x29@2x.png", 58);
-      addIcon("art/icons/bf-iOS-Default-29x29@3x.png", 87);
-      addIcon("art/icons/bf-iOS-Default-40x40@2x.png", 80);
-      addIcon("art/icons/bf-iOS-Default-60x60@2x.png", 120);
-      addIcon("art/icons/bf-iOS-Default-60x60@3x.png", 180);
-      addIcon("art/icons/bf-iOS-Default-1024x1024.png", 1024);
-      addIcon("art/icons/bf-iOS-Default-1024x1024.png");
+      // 原版 bf-iOS-Default-*.png（原版角色图标）已随原版美术移除，
+      // 这里改用由自制图标 `art/icons/iconOG.png` 生成的无 alpha 版 iOS 图标（art/icons/ios/）。
+      addIcon("art/icons/ios/AppIcon-40.png", 40);
+      addIcon("art/icons/ios/AppIcon-60.png", 60);
+      addIcon("art/icons/ios/AppIcon-29.png", 29);
+      addIcon("art/icons/ios/AppIcon-58.png", 58);
+      addIcon("art/icons/ios/AppIcon-87.png", 87);
+      addIcon("art/icons/ios/AppIcon-80.png", 80);
+      addIcon("art/icons/ios/AppIcon-120.png", 120);
+      addIcon("art/icons/ios/AppIcon-180.png", 180);
+      addIcon("art/icons/ios/AppIcon-1024.png", 1024);
+      addIcon("art/icons/ios/AppIcon-1024.png");
     }
     else
     {

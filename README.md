@@ -69,7 +69,8 @@ haxe --no-output export/release/windows/haxe/release.hxml
 | `source-codename/`、`source-codename-engine/` | 内置的 Codename Engine 源码 |
 | `source-cne-compat/`、`source-cne-libs/` | Codename 兼容层与配套库 |
 | `Psych/`、`CodeName/` | 上述运行时的随附资源 |
-| `assets/`、`art/` | 官方 V-Slice 子模块（内容资源、美术资源） |
+| `assets/` | 官方 V-Slice 子模块（内容资源，禁止再分发） |
+| `art/` | 自制图标（`icons/`）与本地化字幕（`subtitles/`）；原版 Funkin 美术已移除 |
 | `docs/` | 开发与使用文档 |
 | `example_mods/` | 各种模组格式的示例 |
 
@@ -87,9 +88,10 @@ haxe --no-output export/release/windows/haxe/release.hxml
 ## 许可与声明
 
 - **代码**：本项目代码遵循 [Apache License 2.0](LICENSE.md)。原版 `Friday Night Funkin'` 的版权与商标声明在 `LICENSE.md` 中一并保留，使用或分发时请保留这些声明。
-- **官方素材（禁止再分发）**：`assets/`、`art/` 子模块来自 FunkinCrew 官方仓库，[Funkin.assets 的 LICENSE](https://github.com/FunkinCrew/Funkin.assets/blob/main/LICENSE.md) 明确写明其内容为专有版权素材（art, visual assets, audio assets, sound effects, music 等），**除版权方外任何人不得公开分发（无论免费或收费）**。
+- **官方素材（禁止再分发）**：`assets/` 子模块来自 FunkinCrew 官方仓库，[Funkin.assets 的 LICENSE](https://github.com/FunkinCrew/Funkin.assets/blob/main/LICENSE.md) 明确写明其内容为专有版权素材（art, visual assets, audio assets, sound effects, music 等），**除版权方外任何人不得公开分发（无论免费或收费）**。
   - 本仓库通过 git submodule 引用，而不是把资源复制进本仓库；
-  - 不要把包含这些资源的文件打包上传或放进公开 Release（包括 `basegame.zip` 这类内容包）。
+  - 不要把包含这些资源的文件打包上传或放进公开 Release（包括 `basegame.zip` 这类内容包）；
+  - `art/` 原本也是官方美术子模块，原版美术已全部移除，只保留自制图标与中文本地化字幕。
 - **内置兼容资源**：`Psych/`、`CodeName/` 随仓库附带，其中也包含部分原版素材（角色图集、字体等），公开分发前请自行确认或替换。
 - **第三方代码**：Psych Engine、Codename Engine、haxelib 依赖等各自遵循其原许可，完整清单与链接见 [`CREDITS.md`](CREDITS.md)。
 - 「Friday Night Funkin'」及其 logo 是 The Funkin' Crew Inc. 的商标。本项目为非官方分支，与 The Funkin' Crew Inc. 无关联。

@@ -53,7 +53,7 @@ FORMAT_ID = 'basegame'
 # 内容包在模组菜单里显示的图标。
 # `ModRegistry.iconBytesOf()` 对**非 Psych** 格式只认 `_polymod_icon.png`（Psych 用 `pack.png`），
 # 所以内容包也只放这一个文件名，别加第二个名字让人猜。
-ICON_SOURCE = os.path.join(ROOT, 'art', 'icons', 'bf-iOS-Default-60x60@2x.png')
+ICON_SOURCE = os.path.join(ROOT, 'art', 'icons', 'ios', 'AppIcon-120.png')
 ICON_TARGET = '_polymod_icon.png'
 
 # ---------------------------------------------------------------------------

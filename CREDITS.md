@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Friday Night Funkin'（V-Slice） | <https://github.com/FunkinCrew/Funkin> | Apache-2.0（代码） | 本项目基线（`0.8.5`），`source/` 由其派生，`LICENSE.md` 保留原声明 |
 | Funkin.assets | <https://github.com/FunkinCrew/Funkin.assets> | 专有，禁止再分发 | `assets/` 子模块，游戏内容资源 |
-| Funkin.art | <https://github.com/FunkinCrew/Funkin.art> | 专有，禁止再分发 | `art/` 子模块，美术源文件 |
+| Funkin.art | <https://github.com/FunkinCrew/Funkin.art> | 专有，禁止再分发 | 原为 `art/` 子模块；原版美术已全部移除，`art/` 下只保留自制图标与本地化字幕 |
 
 ## 2. 内置的引擎源码（参与编译，已纳入本仓库）
 
@@ -83,7 +83,8 @@
 ## 5. 字体与其它素材
 
 - `assets/fonts/` 下各字体遵循各自原许可：`OFL.txt` 为 Quantico 字体的 SIL Open Font License 文本；`Atlas.ttf` 为小米 MiSans（Bold）。
-- 其余 `assets/`、`art/` 内容归 The Funkin' Crew Inc. 所有（见 [Funkin.assets LICENSE](https://github.com/FunkinCrew/Funkin.assets/blob/main/LICENSE.md)）。
+- 其余 `assets/` 内容归 The Funkin' Crew Inc. 所有（见 [Funkin.assets LICENSE](https://github.com/FunkinCrew/Funkin.assets/blob/main/LICENSE.md)）。
+- `art/` 下仅保留自制内容：`icons/`（自制图标，由 `iconOG.png` 派生 `ios/`、`android/` 各尺寸）、`subtitles/`（中文本地化字幕）；`touchHereToPlay.png` 为自制文字占位图（原版图已移除，HTML5 构建的 `@:bitmap` 引用仍指向该路径）。
 
 ## 6. 本地参考副本（未纳入仓库）
 
