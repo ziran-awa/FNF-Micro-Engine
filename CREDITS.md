@@ -17,14 +17,13 @@
 | 目录 | 来源项目 | 许可 | 用途 |
 | --- | --- | --- | --- |
 | `source-p/` | [Psych Engine](https://github.com/ShadowMario/FNF-PsychEngine) | Apache-2.0（见 `source-p/LICENSE`） | Psych 模组运行时：Lua API、事件、选项菜单、过场等 |
-| `source-codename/` | [Codename Engine](https://github.com/FNF-CNE-Devs/CodenameEngine) | Apache-2.0（见 `source-codename/LICENSE`） | Codename 模组运行时 |
-| `source-codename-engine/` | 同上 | Apache-2.0 | Codename 引擎本体源码 |
-| `source-cne-libs/` | Codename Engine 随附的 haxelib 库源码 | 各库各自许可 | 见下方「`source-cne-libs/` 各库」 |
+| `source-codename/`、`source-codename-engine/` | [NovaFlare Engine](https://github.com/NovaFlare-Engine-Concentration/FNF-NovaFlare-Engine) 的 Codename 兼容源码（`source-codename/` 原样，`source-codename-engine/` 为本项目改版）。NovaFlare 的这部分又基于 [Codename Engine](https://github.com/CodenameCrew/CodenameEngine) 上游提交 `2289c833aa4d9a6a7f9f98a49fe994101ab75c16` | Apache-2.0（见 `source-codename/LICENSE`，NovaFlare 的 `novaflare/LICENSE`） | Codename 模组运行时与引擎本体（含 `originfunkin` 配置） |
+| `source-cne-libs/` | Codename 兼容层所需的第三方库源码（随 NovaFlare / Codename 生态带入，如 [NovaFlare-Engine-haxelib/hscript-improved](https://github.com/NovaFlare-Engine-haxelib/hscript-improved)） | 各库各自许可 | 见下方「`source-cne-libs/` 各库」 |
 | `source-cne-compat/` | 本项目自写 | Apache-2.0 | 覆盖层：让 Codename 源码在 Flixel 6.1.1 上编译运行 |
 
 ### `source-cne-libs/` 各库
 
-随 Codename Engine 的 `libs/` 目录一起带入，遵循各自原许可（已附带的许可文件如下，其余见各自上游仓库）：
+随 Codename 兼容层一起带入（多数与 Codename Engine / NovaFlare 的 libs 一致），遵循各自原许可（已附带的许可文件如下，其余见各自上游仓库）：
 
 | 目录 | 许可文件 |
 | --- | --- |
@@ -38,7 +37,7 @@
 | 目录 | 来源 | 说明 |
 | --- | --- | --- |
 | `Psych/` | Psych Engine 的游戏资源 | 内含部分原版素材（角色图集、字体等） |
-| `CodeName/` | Codename Engine 的游戏资源 | 同上 |
+| `CodeName/` | Codename 运行时的随附资源（经 NovaFlare 的 Codename 兼容层带入） | 同上 |
 
 这两个目录随仓库附带，其中的素材版权归原各自作者 / The Funkin' Crew Inc. 所有，公开分发前请自行确认或替换。
 
@@ -90,5 +89,6 @@
 
 以下目录仅本地对照用，已被 `.gitignore` 排除，不在仓库中：
 
-- `novaflare/`（NovaFlare Engine，Apache-2.0）
+- `novaflare/`（NovaFlare Engine 的本地副本，Apache-2.0）——`source-codename/` 取自它，`source-codename-engine/` 是它的改版
 - `source-nf/`、`source-p073/`（参考引擎源码副本）
+- `source-codename/_engine_overrides/`（NovaFlare `source-codename` 里 flixel / hscript / openfl 等覆盖层的本地副本，不参与编译）

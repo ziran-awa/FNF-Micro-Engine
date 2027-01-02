@@ -92,7 +92,7 @@ funkin/
 │       ├── ui/              # ★ 界面层（全部菜单状态与基础框架类）
 │       └── util/            # 工具（Log、MathUtil、SortUtil、HapticUtil 等）
 ├── source-p/                # Psych Engine 源码（参与编译，提供兼容功能）
-├── source-codename-engine/  # Codename Engine 源码（参与编译）
+├── source-codename-engine/  # NovaFlare 的 Codename 运行时源码（参与编译，本项目改版）
 ├── source-cne-libs/         # Codename 编译依赖（参与编译）
 ├── assets/                  # 游戏资源（preload/shared/week1..weekend1/songs…）
 ├── mods/                    # 运行时模组目录（Polymod 扫描根）
